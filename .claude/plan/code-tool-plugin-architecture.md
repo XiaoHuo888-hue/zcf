@@ -90,9 +90,25 @@ All phases are implemented in the isolated worktree. Final validation:
 
 - `pnpm lint`
 - `pnpm typecheck`
-- `npm_config_cache=/tmp/zcf-npm-cache pnpm test:run` (2498/2498 tests)
+- `npm_config_cache=/tmp/zcf-npm-cache pnpm test:run` (2501/2501 tests)
 - `pnpm build`
 - built CLI version/help/init-help/update-help smoke tests
 
 The temporary npm cache override avoids an unrelated root-owned `~/.npm` cache.
-No merge, commit, or push was performed.
+No merge into `main` was performed.
+
+## Test-environment safety follow-up
+
+The test audit found four classes of user-level paths:
+
+- Claude Code, Codex, Gemini, and ZCF configuration paths derived from `homedir()`.
+- CLI subprocesses that inherit the parent environment.
+- npm pack/build subprocesses and mocked global npm installation commands.
+- mocked Homebrew detection/update commands plus Homebrew cache/temp paths.
+
+Vitest now creates a temporary virtual home before worker modules load and explicitly
+sets `HOME`, `USERPROFILE`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, XDG directories, npm
+prefix/cache/userconfig, and Homebrew cache/temp variables. The integration regression
+test verifies every built-in adapter path and package-manager directory is contained
+inside that temporary home. The original Codex workflow test now reports backups under
+the temporary directory instead of the real `~/.codex`.
