@@ -528,7 +528,7 @@ describe('init command', () => {
         } as any)
 
         // Should call displayBannerWithInfo with codex banner
-        expect(displayBannerSpy).toHaveBeenCalledWith('Codex')
+        expect(displayBannerSpy).toHaveBeenCalledWith('for Codex')
         expect(runCodexFullInitSpy).toHaveBeenCalledWith({
           aiOutputLang: 'en',
           skipPrompt: true,
@@ -753,8 +753,7 @@ describe('init command', () => {
           configLang: 'zh-CN',
         })
 
-        // Should call displayBannerWithInfo with 'ZCF' (fallback)
-        expect(displayBannerSpy).toHaveBeenCalledWith('ZCF')
+        expect(displayBannerSpy).toHaveBeenCalledWith('for Claude Code')
       })
 
       it('should call resolveTemplateLanguage for claude-code in interactive mode', async () => {

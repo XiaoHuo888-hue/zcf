@@ -201,9 +201,9 @@ describe('cli-setup - Edge Cases', () => {
       await setupCommands(cli)
 
       // Find commands by their descriptions and check aliases
-      const initCommand = cli.commands.find(cmd => cmd.description === 'Initialize Claude Code configuration')
-      const updateCommand = cli.commands.find(cmd => cmd.description === 'Update Claude Code prompts only')
-      const checkCommand = cli.commands.find(cmd => cmd.description === 'Check and update Claude Code and CCR to latest versions')
+      const initCommand = cli.commands.find(cmd => cmd.description === 'cli:help.commandDescriptions.initializeCodeTool')
+      const updateCommand = cli.commands.find(cmd => cmd.description === 'cli:help.commandDescriptions.updateCodeTool')
+      const checkCommand = cli.commands.find(cmd => cmd.description === 'cli:help.commandDescriptions.checkCodeToolUpdates')
 
       expect(initCommand?.aliasNames).toContain('i')
       expect(updateCommand?.aliasNames).toContain('u')
