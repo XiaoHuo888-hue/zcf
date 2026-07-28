@@ -67,6 +67,9 @@ falling through to another tool.
   template installer; it copies only missing files.
 - Backups use cross-platform path helpers and remain under each tool's home directory.
 - All new user-visible messages use i18n keys.
+- Vitest runs with an isolated temporary `HOME`, code-tool configuration roots,
+  npm prefix/cache, and Homebrew cache/temp directories. Test subprocesses inherit
+  that environment, so tests cannot resolve ZCF-managed paths into the real user home.
 
 ## Consequences
 
