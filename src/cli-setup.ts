@@ -2,6 +2,7 @@ import type { CAC } from 'cac'
 import type { CodeToolType, SupportedLang } from './constants'
 import ansis from 'ansis'
 import { version } from '../package.json'
+import { CODE_TOOL_DEFINITIONS } from './code-tools/definitions'
 import { ccr } from './commands/ccr'
 import { executeCcusage } from './commands/ccu'
 import { checkUpdates } from './commands/check-updates'
@@ -20,7 +21,7 @@ export interface CliOptions {
   aiOutputLang?: string
   force?: boolean
   skipPrompt?: boolean
-  codeType?: CodeToolType
+  codeType?: CodeToolType | string
   // Non-interactive parameters
   configAction?: string // default: backup
   apiType?: string
@@ -43,6 +44,12 @@ interface LanguageOptions {
   lang?: string
   allLang?: string
   skipPrompt?: boolean
+}
+
+function getCodeToolOptionValues(): string {
+  return CODE_TOOL_DEFINITIONS
+    .flatMap(definition => [definition.id, ...definition.aliases])
+    .join(', ')
 }
 
 //  Helper function to resolve and switch language if needed
@@ -117,7 +124,7 @@ export function customizeHelp(sections: any[]): any[] {
       `  ${ansis.cyan('zcf')}              ${i18n.t('cli:help.commandDescriptions.showInteractiveMenuDefault')}`,
       `  ${ansis.cyan('zcf init')} | ${ansis.cyan(
         'i',
-      )}     ${i18n.t('cli:help.commandDescriptions.initClaudeCodeConfig')}`,
+      )}     ${i18n.t('cli:help.commandDescriptions.initializeCodeTool')}`,
       `  ${ansis.cyan('zcf update')} | ${ansis.cyan('u')}   ${i18n.t('cli:help.commandDescriptions.updateWorkflowFiles')}`,
       `  ${ansis.cyan('zcf ccr')}          ${i18n.t('cli:help.commandDescriptions.configureCcrProxy')}`,
       `  ${ansis.cyan('zcf ccu')} [args]   ${i18n.t('cli:help.commandDescriptions.claudeCodeUsageAnalysis')}`,
@@ -157,7 +164,7 @@ export function customizeHelp(sections: any[]): any[] {
       `  ${ansis.green('--workflows, -w')} <list>    ${i18n.t('cli:help.optionDescriptions.workflows')} (${i18n.t('cli:help.defaults.prefix')} all workflows)`,
       `  ${ansis.green('--output-styles, -o')} <styles> ${i18n.t('cli:help.optionDescriptions.outputStyles')} (${i18n.t('cli:help.defaults.prefix')} all custom styles)`,
       `  ${ansis.green('--default-output-style, -d')} <style> ${i18n.t('cli:help.optionDescriptions.defaultOutputStyle')} (${i18n.t('cli:help.defaults.prefix')} engineer-professional)`,
-      `  ${ansis.green('--code-type, -T')} <type>   ${i18n.t('cli:help.optionDescriptions.codeToolType')} (claude-code, codex, cc=claude-code, cx=codex)`,
+      `  ${ansis.green('--code-type, -T')} <type>   ${i18n.t('cli:help.optionDescriptions.codeToolType')} (${getCodeToolOptionValues()})`,
       `  ${ansis.green('--install-cometix-line, -x')} <value> ${i18n.t('cli:help.optionDescriptions.installStatuslineTool')} (${i18n.t('cli:help.defaults.prefix')} true)`,
     ].join('\n'),
   })
@@ -198,6 +205,10 @@ export function customizeHelp(sections: any[]): any[] {
       `  ${ansis.cyan('npx zcf check --code-type codex')}`,
       `  ${ansis.cyan('npx zcf check -T cx')}`,
       '',
+      ansis.gray(`  # ${i18n.t('cli:help.exampleDescriptions.checkGemini')}`),
+      `  ${ansis.cyan('npx zcf check --code-type gemini')}`,
+      `  ${ansis.cyan('npx zcf check -T gm')}`,
+      '',
       ansis.gray(`  # ${i18n.t('cli:help.exampleDescriptions.nonInteractiveModeCicd')}`),
       `  ${ansis.cyan('npx zcf i --skip-prompt --api-type api_key --api-key "sk-ant-..."')}`,
       `  ${ansis.cyan('npx zcf i --skip-prompt --all-lang zh-CN --api-type api_key --api-key "key"')}`,
@@ -229,14 +240,14 @@ export async function setupCommands(cli: CAC): Promise<void> {
     .option('--all-lang, -g <lang>', 'Set all language parameters to this value')
     .option('--config-lang, -c <lang>', 'Configuration language (zh-CN, en)')
     .option('--force, -f', 'Force overwrite existing configuration')
-    .option('--code-type, -T <codeType>', 'Select code tool type (claude-code, codex, cc, cx)')
+    .option('--code-type, -T <codeType>', `${i18n.t('cli:help.optionDescriptions.codeToolType')} (${getCodeToolOptionValues()})`)
     .action(await withLanguageResolution(async (options) => {
       await showMainMenu({ codeType: options.codeType })
     }))
 
   // Init command
   cli
-    .command('init', 'Initialize Claude Code configuration')
+    .command('init', i18n.t('cli:help.commandDescriptions.initializeCodeTool'))
     .alias('i')
     .option('--lang, -l <lang>', 'ZCF display language (zh-CN, en)')
     .option('--config-lang, -c <lang>', 'Configuration language (zh-CN, en)')
@@ -257,7 +268,7 @@ export async function setupCommands(cli: CAC): Promise<void> {
     .option('--output-styles, -o <styles>', `Comma-separated output styles (engineer-professional,nekomata-engineer,laowang-engineer,default,explanatory,learning), "skip" to skip all, "all" for all custom styles, ${i18n.t('cli:help.defaults.prefix')} all`)
     .option('--default-output-style, -d <style>', `Default output style, ${i18n.t('cli:help.defaults.prefix')} engineer-professional`)
     .option('--all-lang, -g <lang>', 'Set all language parameters to this value')
-    .option('--code-type, -T <codeType>', 'Select code tool type (claude-code, codex, cc, cx)')
+    .option('--code-type, -T <codeType>', `${i18n.t('cli:help.optionDescriptions.codeToolType')} (${getCodeToolOptionValues()})`)
     .option('--install-cometix-line, -x <value>', `Install CCometixLine statusline tool (true/false), ${i18n.t('cli:help.defaults.prefix')} true`)
     .option('--api-configs <configs>', 'API configurations as JSON string for multiple profiles')
     .option('--api-configs-file <file>', 'Path to JSON file containing API configurations')
@@ -267,11 +278,12 @@ export async function setupCommands(cli: CAC): Promise<void> {
 
   // Update command
   cli
-    .command('update', 'Update Claude Code prompts only')
+    .command('update', i18n.t('cli:help.commandDescriptions.updateCodeTool'))
     .alias('u')
     .option('--lang, -l <lang>', 'ZCF display language (zh-CN, en)')
     .option('--all-lang, -g <lang>', 'Set all language parameters to this value')
     .option('--config-lang, -c <lang>', 'Configuration language (zh-CN, en)')
+    .option('--code-type, -T <codeType>', `${i18n.t('cli:help.optionDescriptions.codeToolType')} (${getCodeToolOptionValues()})`)
     .action(await withLanguageResolution(async (options) => {
       await update(options)
     }))
@@ -295,11 +307,11 @@ export async function setupCommands(cli: CAC): Promise<void> {
       await executeCcusage(args)
     }))
 
-  // Config switch command - Switch Codex provider or Claude Code configuration
+  // Config switch command
   cli
-    .command('config-switch [target]', 'Switch Codex provider or Claude Code configuration, or list available configurations')
+    .command('config-switch [target]', i18n.t('cli:help.commandDescriptions.switchCodeToolConfiguration'))
     .alias('cs')
-    .option('--code-type, -T <type>', 'Code tool type (claude-code, codex, cc, cx)')
+    .option('--code-type, -T <type>', `${i18n.t('cli:help.optionDescriptions.codeToolType')} (${getCodeToolOptionValues()})`)
     .option('--lang <lang>', 'ZCF display language (zh-CN, en)')
     .option('--all-lang, -g <lang>', 'Set all language parameters to this value')
     .option('--list, -l', 'List available configurations')
@@ -316,7 +328,7 @@ export async function setupCommands(cli: CAC): Promise<void> {
     .command('uninstall', 'Remove ZCF configurations and tools')
     .option('--lang, -l <lang>', 'ZCF display language (zh-CN, en)')
     .option('--all-lang, -g <lang>', 'Set all language parameters to this value')
-    .option('--code-type, -T <codeType>', 'Select code tool type (claude-code, codex, cc, cx)')
+    .option('--code-type, -T <codeType>', `${i18n.t('cli:help.optionDescriptions.codeToolType')} (${getCodeToolOptionValues()})`)
     .option('--mode, -m <mode>', 'Uninstall mode (complete/custom/interactive), default: interactive')
     .option('--items, -i <items>', 'Comma-separated items for custom uninstall mode')
     .action(await withLanguageResolution(async (options) => {
@@ -325,11 +337,11 @@ export async function setupCommands(cli: CAC): Promise<void> {
 
   // Check updates command
   cli
-    .command('check-updates', 'Check and update Claude Code and CCR to latest versions')
+    .command('check-updates', i18n.t('cli:help.commandDescriptions.checkCodeToolUpdates'))
     .alias('check')
     .option('--lang, -l <lang>', 'ZCF display language (zh-CN, en)')
     .option('--all-lang, -g <lang>', 'Set all language parameters to this value')
-    .option('--code-type, -T <codeType>', 'Select code tool type (claude-code, codex, cc, cx)')
+    .option('--code-type, -T <codeType>', `${i18n.t('cli:help.optionDescriptions.codeToolType')} (${getCodeToolOptionValues()})`)
     .option('--skip-prompt, -s', 'Skip all interactive prompts (non-interactive mode)')
     .action(await withLanguageResolution(async (options) => {
       await checkUpdates(options)

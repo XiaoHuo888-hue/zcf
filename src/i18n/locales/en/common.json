@@ -16,5 +16,6 @@
   "current": "current",
   "claudeCode": "Claude Code",
   "codex": "Codex",
+  "gemini": "Gemini CLI",
   "yes": "Yes"
 }

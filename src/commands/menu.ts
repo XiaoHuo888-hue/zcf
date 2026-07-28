@@ -1,7 +1,9 @@
 import type { CodeToolType, SupportedLang } from '../constants'
 import ansis from 'ansis'
 import inquirer from 'inquirer'
-import { CODE_TOOL_BANNERS, DEFAULT_CODE_TOOL_TYPE, isCodeToolType } from '../constants'
+import { CODE_TOOL_DEFINITIONS } from '../code-tools/definitions'
+import { getCodeToolBanner, getCodeToolDisplayName } from '../code-tools/presentation'
+import { DEFAULT_CODE_TOOL_TYPE, isCodeToolType } from '../constants'
 import { i18n } from '../i18n'
 import { displayBannerWithInfo } from '../utils/banner'
 import { configureCodexApi, configureCodexMcp, runCodexFullInit, runCodexUninstall, runCodexUpdate, runCodexWorkflowImportWithLanguageSelection } from '../utils/code-tools/codex'
@@ -28,11 +30,6 @@ import { update } from './update'
 
 type MenuResult = 'exit' | 'switch' | undefined
 
-const CODE_TOOL_LABELS: Record<CodeToolType, string> = {
-  'claude-code': 'Claude Code',
-  'codex': 'Codex',
-}
-
 function getCurrentCodeTool(): CodeToolType {
   const config = readZcfConfig()
   if (config?.codeToolType && isCodeToolType(config.codeToolType)) {
@@ -46,14 +43,14 @@ function printSeparator(): void {
 }
 
 function getCodeToolLabel(codeTool: CodeToolType): string {
-  return CODE_TOOL_LABELS[codeTool] || codeTool
+  return getCodeToolDisplayName(codeTool)
 }
 
 async function promptCodeToolSelection(current: CodeToolType): Promise<CodeToolType | null> {
-  const choices = addNumbersToChoices(Object.entries(CODE_TOOL_LABELS).map(([value, label]) => ({
-    name: label,
-    value,
-    short: label,
+  const choices = addNumbersToChoices(CODE_TOOL_DEFINITIONS.map(definition => ({
+    name: getCodeToolLabel(definition.id),
+    value: definition.id,
+    short: getCodeToolLabel(definition.id),
   })))
 
   const { tool } = await inquirer.prompt<{ tool: CodeToolType | '' }>({
@@ -357,6 +354,67 @@ async function showCodexMenu(): Promise<MenuResult> {
   return undefined
 }
 
+async function showGenericCodeToolMenu(codeTool: CodeToolType): Promise<MenuResult> {
+  const tool = getCodeToolLabel(codeTool)
+  console.log(ansis.cyan(i18n.t('menu:selectFunction')))
+  console.log(`  -------- ${tool} --------`)
+  console.log(
+    `  ${ansis.cyan('1.')} ${i18n.t('menu:menuOptions.genericInit', { tool })} ${ansis.gray(`- ${i18n.t('menu:menuDescriptions.genericInit')}`)}`,
+  )
+  console.log(
+    `  ${ansis.cyan('2.')} ${i18n.t('menu:menuOptions.genericUpdate', { tool })} ${ansis.gray(`- ${i18n.t('menu:menuDescriptions.genericUpdate')}`)}`,
+  )
+  console.log('')
+  printZcfSection({
+    uninstallOption: i18n.t('menu:menuOptions.genericUninstall', { tool }),
+    uninstallDescription: i18n.t('menu:menuDescriptions.genericUninstall'),
+    updateOption: i18n.t('menu:menuOptions.genericCheckUpdates', { tool }),
+    updateDescription: i18n.t('menu:menuDescriptions.genericCheckUpdates'),
+  })
+
+  const { choice } = await inquirer.prompt<{ choice: string }>({
+    type: 'input',
+    name: 'choice',
+    message: i18n.t('common:enterChoice'),
+    validate: value => ['1', '2', '0', '-', '+', 's', 'S', 'q', 'Q'].includes(value)
+      || i18n.t('common:invalidChoice'),
+  })
+
+  if (!choice)
+    return 'exit'
+
+  switch (choice.toLowerCase()) {
+    case '1':
+      await init({ codeType: codeTool, skipBanner: true })
+      break
+    case '2':
+      await update({ codeType: codeTool, skipBanner: true })
+      break
+    case '0':
+      await changeScriptLanguageFeature(i18n.language as SupportedLang)
+      break
+    case '-':
+      await uninstall({ codeType: codeTool })
+      break
+    case '+':
+      await checkUpdates({ codeType: codeTool })
+      break
+    case 's':
+      return await handleCodeToolSwitch(codeTool) ? 'switch' : undefined
+    case 'q':
+      console.log(ansis.cyan(i18n.t('common:goodbye')))
+      return 'exit'
+  }
+
+  printSeparator()
+  return undefined
+}
+
+const SPECIALIZED_MENUS: Partial<Record<CodeToolType, () => Promise<MenuResult>>> = {
+  'claude-code': showClaudeCodeMenu,
+  'codex': showCodexMenu,
+}
+
 export async function showMainMenu(options: { codeType?: string } = {}): Promise<void> {
   try {
     // Handle code type parameter if provided
@@ -380,11 +438,9 @@ export async function showMainMenu(options: { codeType?: string } = {}): Promise
     let exitMenu = false
     while (!exitMenu) {
       const codeTool = getCurrentCodeTool()
-      displayBannerWithInfo(CODE_TOOL_BANNERS[codeTool] || 'ZCF')
+      displayBannerWithInfo(getCodeToolBanner(codeTool))
 
-      const result = codeTool === 'codex'
-        ? await showCodexMenu()
-        : await showClaudeCodeMenu()
+      const result = await (SPECIALIZED_MENUS[codeTool] ?? (() => showGenericCodeToolMenu(codeTool)))()
 
       if (result === 'exit') {
         exitMenu = true
