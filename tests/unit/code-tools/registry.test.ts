@@ -74,4 +74,32 @@ describe('codeToolRegistry', () => {
     expect(registry.resolve('other')).toBeUndefined()
     expect(registry.listIds()).toEqual(['first'])
   })
+
+  it('throws for unknown tools and reports all direct capabilities', () => {
+    const registry = new CodeToolRegistry()
+    const adapter = createAdapter('tool', ['alias'])
+    registry.register(adapter)
+
+    expect(registry.has('ALIAS')).toBe(true)
+    expect(() => registry.get('missing')).toThrow()
+    expect(registry.supports('tool', 'init')).toBe(true)
+    expect(registry.supports('tool', 'update')).toBe(true)
+    expect(registry.supports('tool', 'uninstall')).toBe(true)
+    expect(registry.supports('missing', 'init')).toBe(false)
+  })
+
+  it('detects installed tools while isolating detection failures', async () => {
+    const registry = new CodeToolRegistry()
+    const installed = createAdapter('installed', [])
+    const absent = createAdapter('absent', [])
+    const broken = createAdapter('broken', [])
+    vi.mocked(installed.detectInstalled).mockResolvedValue(true)
+    vi.mocked(absent.detectInstalled).mockResolvedValue(false)
+    vi.mocked(broken.detectInstalled).mockRejectedValue(new Error('detection failed'))
+    registry.register(installed)
+    registry.register(absent)
+    registry.register(broken)
+
+    await expect(registry.detectInstalled()).resolves.toEqual([installed])
+  })
 })

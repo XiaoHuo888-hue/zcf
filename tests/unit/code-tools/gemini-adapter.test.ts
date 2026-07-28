@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTimestampedBackup } from '../../../src/code-tools/backup'
 import { geminiAdapter } from '../../../src/code-tools/gemini/adapter'
 import { detectCodeTool, updateCodeToolPackage } from '../../../src/code-tools/package-manager'
 import { installMissingCommonTemplates } from '../../../src/code-tools/template-installer'
-import { executeInstallMethod, selectInstallMethod } from '../../../src/utils/installer'
+import { executeInstallMethod, selectInstallMethod, uninstallCodeTool } from '../../../src/utils/installer'
 import { selectAndInstallWorkflows } from '../../../src/utils/workflow-installer'
 import { updateZcfConfig } from '../../../src/utils/zcf-config'
 
@@ -12,6 +13,9 @@ vi.mock('../../../src/code-tools/package-manager', () => ({
 }))
 vi.mock('../../../src/code-tools/template-installer', () => ({
   installMissingCommonTemplates: vi.fn(),
+}))
+vi.mock('../../../src/code-tools/backup', () => ({
+  createTimestampedBackup: vi.fn(),
 }))
 vi.mock('../../../src/utils/workflow-installer', () => ({
   selectAndInstallWorkflows: vi.fn(),
@@ -84,5 +88,52 @@ describe('gemini adapter vertical slice', () => {
     await geminiAdapter.updateTools?.(true, { lang: 'en', skipPrompt: true })
 
     expect(updateCodeToolPackage).toHaveBeenCalledWith(geminiAdapter.definition)
+  })
+
+  it('returns without configuration when interactive installation is cancelled', async () => {
+    vi.mocked(detectCodeTool).mockResolvedValue(false)
+    vi.mocked(selectInstallMethod).mockResolvedValue(null)
+
+    await geminiAdapter.init({}, { lang: 'en' })
+
+    expect(executeInstallMethod).not.toHaveBeenCalled()
+    expect(installMissingCommonTemplates).not.toHaveBeenCalled()
+  })
+
+  it('throws the translated installation failure', async () => {
+    vi.mocked(detectCodeTool).mockResolvedValue(false)
+    vi.mocked(executeInstallMethod).mockResolvedValue(false)
+
+    await expect(
+      geminiAdapter.init({ skipPrompt: true }, { lang: 'en' }),
+    ).rejects.toThrow('installation:installFailed')
+  })
+
+  it('updates workflows and the installed package through the lifecycle adapter', async () => {
+    await geminiAdapter.update({ skipPrompt: true }, { lang: 'en' })
+
+    expect(updateCodeToolPackage).toHaveBeenCalledWith(geminiAdapter.definition)
+    expect(installMissingCommonTemplates).toHaveBeenCalledWith(geminiAdapter.definition)
+  })
+
+  it('uninstalls only when Gemini is installed', async () => {
+    await geminiAdapter.uninstall({}, { lang: 'en' })
+    expect(uninstallCodeTool).toHaveBeenCalledWith('gemini')
+
+    vi.clearAllMocks()
+    vi.mocked(detectCodeTool).mockResolvedValue(false)
+    await geminiAdapter.uninstall({}, { lang: 'en' })
+    expect(uninstallCodeTool).not.toHaveBeenCalled()
+  })
+
+  it('backs up files in the adapter home and skips tool updates when absent', async () => {
+    vi.mocked(createTimestampedBackup).mockReturnValue('/tmp/backup')
+    const configFile = geminiAdapter.definition.paths.configFiles[0]!
+    await expect(geminiAdapter.backup?.(configFile)).resolves.toBe('/tmp/backup')
+    expect(createTimestampedBackup).toHaveBeenCalledWith(configFile, geminiAdapter.definition.paths.homeDir)
+
+    vi.mocked(detectCodeTool).mockResolvedValue(false)
+    await geminiAdapter.updateTools?.(true, { lang: 'en' })
+    expect(updateCodeToolPackage).not.toHaveBeenCalled()
   })
 })
