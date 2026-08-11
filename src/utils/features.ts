@@ -732,6 +732,9 @@ async function ensureLanguageDirectiveInAgents(aiOutputLang: string): Promise<vo
 
   // Read current content
   const content = readFile(CODEX_AGENTS_FILE)
+  const { getZcfSystemPromptContent, markZcfSystemPrompt } = await import('./config-ownership')
+  const promptOwnership = getZcfSystemPromptContent(content)
+  const contentBody = promptOwnership?.body ?? content
 
   // Language mapping for display
   const languageLabels: Record<string, string> = {
@@ -744,7 +747,7 @@ async function ensureLanguageDirectiveInAgents(aiOutputLang: string): Promise<vo
   const langLabel = languageLabels[aiOutputLang] || aiOutputLang
 
   // Check if language directive already exists
-  const hasLanguageDirective = /\*\*Most Important:\s*Always respond in [^*]+\*\*/i.test(content)
+  const hasLanguageDirective = /\*\*Most Important:\s*Always respond in [^*]+\*\*/i.test(contentBody)
 
   if (!hasLanguageDirective) {
     // Add language directive if not present
@@ -756,13 +759,13 @@ async function ensureLanguageDirectiveInAgents(aiOutputLang: string): Promise<vo
       console.log(ansis.gray(getBackupMessage(backupPath)))
     }
 
-    let updatedContent = content
+    let updatedContent = contentBody
     if (!updatedContent.endsWith('\n')) {
       updatedContent += '\n'
     }
     updatedContent += `\n**Most Important:Always respond in ${langLabel}**\n`
 
-    writeFile(CODEX_AGENTS_FILE, updatedContent)
+    writeFile(CODEX_AGENTS_FILE, promptOwnership ? markZcfSystemPrompt(updatedContent) : updatedContent)
     console.log(ansis.gray(`  ${i18n.t('configuration:addedLanguageDirective')}: ${langLabel}`))
   }
 }
@@ -789,6 +792,9 @@ async function updateCodexLanguageDirective(aiOutputLang: string): Promise<void>
 
   // Read current content
   let content = readFile(CODEX_AGENTS_FILE)
+  const { getZcfSystemPromptContent, markZcfSystemPrompt } = await import('./config-ownership')
+  const promptOwnership = getZcfSystemPromptContent(content)
+  content = promptOwnership?.body ?? content
 
   // Language mapping for display
   const languageLabels: Record<string, string> = {
@@ -811,7 +817,7 @@ async function updateCodexLanguageDirective(aiOutputLang: string): Promise<void>
   content += `\n**Most Important:Always respond in ${langLabel}**\n`
 
   // Write updated content
-  writeFile(CODEX_AGENTS_FILE, content)
+  writeFile(CODEX_AGENTS_FILE, promptOwnership ? markZcfSystemPrompt(content) : content)
 }
 
 // Configure environment variables and permissions

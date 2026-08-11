@@ -1,3 +1,4 @@
+// Usage: Read uninstall artifacts while preserving missing-file and read-error semantics.
 import { readFileSync } from 'node:fs'
 
 export function escapeRegExp(value: string): string {

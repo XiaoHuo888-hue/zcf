@@ -22,7 +22,7 @@ export interface McpServerConfig {
 
 export interface ClaudeConfiguration {
   mcpServers: Record<string, McpServerConfig>
-  /** SHA-256 fingerprints for secret-bearing MCP servers written by ZCF. */
+  /** Ownership markers or SHA-256 fingerprints for MCP servers written by ZCF. */
   zcfManagedMcpServers?: Record<string, string>
   hasCompletedOnboarding?: boolean
   customApiKeyResponses?: {

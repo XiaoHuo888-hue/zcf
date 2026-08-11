@@ -12,7 +12,8 @@ import { x } from 'tinyexec'
 // Removed MCP config imports; MCP configuration moved to codex-configure.ts
 import { AI_OUTPUT_LANGUAGES, CODEX_AGENTS_FILE, CODEX_AUTH_FILE, CODEX_CONFIG_FILE, CODEX_DIR, CODEX_PROMPTS_DIR, SUPPORTED_LANGS, ZCF_CONFIG_FILE } from '../../constants'
 import { ensureI18nInitialized, format, i18n } from '../../i18n'
-import { hashConfigValue } from '../config-ownership'
+// Usage: Track ownership of generated Codex prompts and provider credentials.
+import { getZcfSystemPromptContent, hashConfigValue, markZcfSystemPrompt } from '../config-ownership'
 import { copyDir, copyFile, ensureDir, exists, readFile, writeFile } from '../fs-operations'
 import { readJsonConfig, writeJsonConfig } from '../json-config'
 import { normalizeTomlPath, wrapCommandWithSudo } from '../platform'
@@ -1279,7 +1280,7 @@ export async function runCodexSystemPromptSelection(options?: Pick<CodexFullInit
   }
 
   // Write to AGENTS.md
-  writeFile(CODEX_AGENTS_FILE, content)
+  writeFile(CODEX_AGENTS_FILE, markZcfSystemPrompt(content))
 
   // Update ZCF configuration to save the selected system prompt style
   try {
@@ -1411,7 +1412,7 @@ async function applyCustomApiConfig(customApiConfig: NonNullable<CodexFullInitOp
   })
 
   // Add/update the provider section
-  upsertCodexProvider(providerId, newProvider)
+  upsertCodexProvider(providerId, newProvider, token)
 
   // Auth file remains JSON format
   writeJsonConfig(CODEX_AUTH_FILE, authEntries)
@@ -1725,7 +1726,7 @@ export async function configureCodexApi(options?: CodexFullInitOptions): Promise
 
   // Add/update each provider section
   for (const provider of providers) {
-    upsertCodexProvider(provider.id, provider)
+    upsertCodexProvider(provider.id, provider, authEntries[provider.tempEnvKey])
   }
 
   writeAuthFile(authEntries)
@@ -1786,14 +1787,16 @@ function ensureCodexAgentsLanguageDirective(aiOutputLang: AiOutputLanguage | str
     return
 
   const content = readFile(CODEX_AGENTS_FILE)
+  const managedPrompt = getZcfSystemPromptContent(content)
   const targetLabel = resolveCodexLanguageLabel(aiOutputLang)
   const directiveRegex = /\*\*Most Important:\s*Always respond in ([^*]+)\*\*/i
-  const existingMatch = directiveRegex.exec(content)
+  const contentBody = managedPrompt?.body ?? content
+  const existingMatch = directiveRegex.exec(contentBody)
 
   if (existingMatch && normalizeLanguageLabel(existingMatch[1]) === normalizeLanguageLabel(targetLabel))
     return
 
-  let updatedContent = content.replace(/\*\*Most Important:\s*Always respond in [^*]+\*\*\s*/gi, '').trimEnd()
+  let updatedContent = contentBody.replace(/\*\*Most Important:\s*Always respond in [^*]+\*\*\s*/gi, '').trimEnd()
 
   if (updatedContent.length > 0 && !updatedContent.endsWith('\n'))
     updatedContent += '\n'
@@ -1804,7 +1807,7 @@ function ensureCodexAgentsLanguageDirective(aiOutputLang: AiOutputLanguage | str
   if (backupPath)
     console.log(ansis.gray(getBackupMessage(backupPath)))
 
-  writeFile(CODEX_AGENTS_FILE, updatedContent)
+  writeFile(CODEX_AGENTS_FILE, managedPrompt ? markZcfSystemPrompt(updatedContent) : updatedContent)
   console.log(ansis.gray(`  ${i18n.t('configuration:addedLanguageDirective')}: ${targetLabel}`))
 }
 

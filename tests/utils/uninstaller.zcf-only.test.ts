@@ -55,7 +55,7 @@ const { pathExists } = await import('fs-extra')
 const { readFileSync, writeFileSync } = await import('node:fs')
 const { readJsonConfig, writeJsonConfig } = await import('../../src/utils/json-config')
 const { moveToTrash } = await import('../../src/utils/trash')
-const { hashConfigValue } = await import('../../src/utils/config-ownership')
+const { hashConfigValue, markZcfSystemPrompt } = await import('../../src/utils/config-ownership')
 const { ZcfUninstaller } = await import('../../src/utils/uninstaller')
 const { CodexUninstaller } = await import('../../src/utils/code-tools/codex-uninstaller')
 
@@ -139,6 +139,7 @@ ZCF style content.
         },
         hasCompletedOnboarding: true,
         customApiKeyResponses: { approved: ['keep-me'], rejected: [] },
+        zcfManagedMcpServers: { context7: 'managed' },
       })
 
       const result = await new ZcfUninstaller().removeZcfClaudeConfig()
@@ -335,7 +336,7 @@ model = "gpt-5.2"
 model_provider = "zcf-provider"
 
 [model_providers.zcf-provider]
-# ZCF managed provider: zcf-provider
+# ZCF managed provider: zcf-provider ${hashConfigValue('zcf-secret')}
 name = "ZCF Provider"
 temp_env_key = "ZCF_PROVIDER_API_KEY"
 
@@ -345,6 +346,7 @@ temp_env_key = "PERSONAL_API_KEY"
 
 # --- MCP servers added by ZCF ---
 [mcp_servers.context7]
+# ZCF managed MCP: context7
 command = "npx"
 args = ["-y", "@upstash/context7-mcp@latest"]
 
@@ -361,7 +363,7 @@ command = "custom"
       mockReadFileSync.mockReturnValue(configContent)
       mockReadJsonConfig.mockReturnValue({
         'ZCF_PROVIDER_API_KEY': 'zcf-secret',
-        'zcf-provider': 'zcf-secret-2',
+        'zcf-provider': 'zcf-secret',
         'OPENAI_API_KEY': 'zcf-secret',
         'USER_API_KEY': 'keep',
       })
@@ -394,6 +396,7 @@ command = "custom"
     it('preserves user MCP sections appended after the ZCF marker', async () => {
       const configContent = `# --- MCP servers added by ZCF ---
 [mcp_servers.context7]
+# ZCF managed MCP: context7
 command = "npx"
 args = ["-y", "@upstash/context7-mcp@latest"]
 
@@ -419,6 +422,7 @@ command = "my-mcp"
     it('preserves a ZCF MCP section after user adds custom fields', async () => {
       const configContent = `# --- MCP servers added by ZCF ---
 [mcp_servers.context7]
+# ZCF managed MCP: context7
 command = "npx"
 args = ["-y", "@upstash/context7-mcp@latest"]
 custom = "keep"
@@ -431,7 +435,7 @@ custom = "keep"
       expect(result.success).toBe(true)
       expect(mockWriteFileSync).toHaveBeenCalledWith(
         '/home/user/.codex/config.toml',
-        expect.stringContaining('[mcp_servers.context7]\ncommand = "npx"'),
+        expect.stringContaining('[mcp_servers.context7]\n# ZCF managed MCP: context7\ncommand = "npx"'),
       )
       expect(mockWriteFileSync).toHaveBeenCalledWith(
         '/home/user/.codex/config.toml',
@@ -441,6 +445,7 @@ custom = "keep"
 
     it('recognizes the Codex-specific Serena context while cleaning ZCF MCP config', async () => {
       const configContent = `[mcp_servers.serena]
+# ZCF managed MCP: serena
 command = "uvx"
 args = ["--from", "git+https://github.com/oraios/serena", "serena", "start-mcp-server", "--context", "codex", "--enable-web-dashboard", "false"]
 `
@@ -458,6 +463,7 @@ args = ["--from", "git+https://github.com/oraios/serena", "serena", "start-mcp-s
 
     it('recognizes the canonical DeepWiki command form while cleaning ZCF MCP config', async () => {
       const configContent = `[mcp_servers.mcp-deepwiki]
+# ZCF managed MCP: mcp-deepwiki
 command = "mcp-deepwiki"
 startup_timeout_sec = 30
 `
@@ -475,6 +481,7 @@ startup_timeout_sec = 30
 
     it('recognizes case-sensitive MCP IDs such as Playwright', async () => {
       const configContent = `[mcp_servers.Playwright]
+# ZCF managed MCP: Playwright
 command = "npx"
 args = ["-y", "@playwright/mcp@latest"]
 env = {}
@@ -565,7 +572,7 @@ args = ["custom"]
 model_provider = "custom-provider"
 
 [model_providers.custom-provider]
-# ZCF managed provider: custom-provider
+# ZCF managed provider: custom-provider ${hashConfigValue('zcf-secret')}
 name = "Custom Provider"
 temp_env_key = "CUSTOM_PROVIDER_API_KEY"
 
@@ -595,6 +602,33 @@ temp_env_key = "PERSONAL_API_KEY"
       expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.codex/auth.json', {
         PERSONAL_API_KEY: 'personal-secret',
       })
+    })
+
+    it('preserves a provider credential changed after ZCF wrote its fingerprint', async () => {
+      const configContent = `model_provider = "custom-provider"
+
+[model_providers.custom-provider]
+# ZCF managed provider: custom-provider ${hashConfigValue('old-secret')}
+name = "Custom Provider"
+temp_env_key = "CUSTOM_PROVIDER_API_KEY"
+`
+      mockPathExists.mockImplementation((filePath: string) => Promise.resolve(
+        filePath.endsWith('/config.toml') || filePath.endsWith('/auth.json'),
+      ))
+      mockReadFileSync.mockReturnValue(configContent)
+      mockReadJsonConfig.mockReturnValue({
+        CUSTOM_PROVIDER_API_KEY: 'new-user-secret',
+        OPENAI_API_KEY: 'new-user-secret',
+      })
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.not.stringContaining('[model_providers.custom-provider]'),
+      )
+      expect(mockWriteJsonConfig).not.toHaveBeenCalled()
     })
 
     it('preserves unmarked providers and unrelated OPENAI_API_KEY credentials', async () => {
@@ -677,6 +711,61 @@ temp_env_key = "ZCF_PROVIDER_API_KEY"
       expect(workflowResult.removed).toEqual(['prompts/workflow.md'])
       expect(mockMoveToTrash).toHaveBeenCalledWith('/home/user/.codex/prompts/workflow.md')
       expect(mockMoveToTrash).not.toHaveBeenCalledWith('/home/user/.codex/AGENTS.md')
+    })
+
+    it('removes an exactly fingerprinted ZCF AGENTS.md', async () => {
+      const prompt = markZcfSystemPrompt('# ZCF system prompt\n')
+      mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.codex/AGENTS.md')
+      mockReadFileSync.mockReturnValue(prompt)
+
+      const result = await new CodexUninstaller().removeZcfSystemPrompt()
+
+      expect(result.success).toBe(true)
+      expect(mockMoveToTrash).toHaveBeenCalledWith('/home/user/.codex/AGENTS.md')
+    })
+
+    it('preserves an AGENTS.md after user content is appended to a ZCF prompt', async () => {
+      const prompt = `${markZcfSystemPrompt('# ZCF system prompt\n\n**Most Important:Always respond in English**\n')}
+# User instructions
+Keep this content.
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.codex/AGENTS.md')
+      mockReadFileSync.mockReturnValue(prompt)
+
+      const result = await new CodexUninstaller().removeZcfSystemPrompt()
+
+      expect(result.success).toBe(true)
+      expect(mockMoveToTrash).not.toHaveBeenCalled()
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/AGENTS.md',
+        expect.stringContaining('# User instructions\nKeep this content.'),
+      )
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/AGENTS.md',
+        expect.not.stringContaining('ZCF managed system prompt'),
+      )
+    })
+
+    it('preserves a markerless output-style-shaped AGENTS.md', async () => {
+      const prompt = `---
+name: engineer-professional
+---
+
+# Engineer Professional Output Style
+
+## Style Overview
+
+User-owned content.
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.codex/AGENTS.md')
+      mockReadFileSync.mockReturnValue(prompt)
+
+      const result = await new CodexUninstaller().removeZcfSystemPrompt()
+
+      expect(result.success).toBe(true)
+      expect(result.removed).toEqual([])
+      expect(mockMoveToTrash).not.toHaveBeenCalled()
+      expect(mockWriteFileSync).not.toHaveBeenCalled()
     })
 
     it('keeps the Codex CLI and backups in ZCF-only mode', async () => {

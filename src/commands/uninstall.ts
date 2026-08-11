@@ -1,5 +1,6 @@
 import type { CodeToolType, SupportedLang } from '../constants'
-import type { UninstallItem } from '../utils/uninstaller'
+// Usage: Render uninstall results with the same explicit contract returned by the uninstaller.
+import type { UninstallItem, UninstallResult } from '../utils/uninstaller'
 import ansis from 'ansis'
 import inquirer from 'inquirer'
 import { DEFAULT_CODE_TOOL_TYPE, isCodeToolType } from '../constants'
@@ -304,7 +305,7 @@ async function executeCustomUninstall(uninstaller: ZcfUninstaller, items: Uninst
 /**
  * Display uninstall results with proper formatting
  */
-function displayUninstallResult(mode: 'complete' | 'custom' | 'zcf', results: any[]): void {
+function displayUninstallResult(mode: 'complete' | 'custom' | 'zcf', results: UninstallResult[]): void {
   console.log('')
   console.log(ansis.cyan('─'.repeat(50)))
 

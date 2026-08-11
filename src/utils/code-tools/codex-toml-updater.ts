@@ -11,6 +11,7 @@
 
 import type { CodexMcpService, CodexProvider } from './codex'
 import { CODEX_CONFIG_FILE, CODEX_DIR } from '../../constants'
+// Usage: Fingerprint provider credentials without persisting their plaintext values.
 import { hashConfigValue } from '../config-ownership'
 import { ensureDir, exists, readFile, writeFile } from '../fs-operations'
 import { normalizeTomlPath } from '../platform'
@@ -153,8 +154,14 @@ function ensureZcfMcpMarker(content: string, serviceId: string, service: CodexMc
     `^${escapeRegex(ZCF_MCP_MARKER_PREFIX)}\\s*${escapeRegex(serviceId)}(?:\\s+[a-f0-9]{64})?\\s*$`,
     'i',
   )
-  if (lines.slice(bounds.start, bounds.end).some(line => markerPattern.test(line.trim())))
-    return content
+  const markerIndex = lines.findIndex((line, index) => index >= bounds.start
+    && index < bounds.end
+    && markerPattern.test(line.trim()))
+  if (markerIndex >= 0) {
+    if (serviceId.toLowerCase() === 'exa' && typeof service.env?.EXA_API_KEY === 'string')
+      lines[markerIndex] = getMcpOwnershipMarker(serviceId, service)
+    return lines.join('\n')
+  }
 
   lines.splice(bounds.start + 1, 0, getMcpOwnershipMarker(serviceId, service))
   return lines.join('\n')
@@ -171,20 +178,30 @@ function getProviderSectionBounds(content: string, providerId: string): { start:
   return { start, end: nextSection >= 0 ? nextSection : lines.length }
 }
 
-function ensureZcfProviderMarker(content: string, providerId: string): string {
+function ensureZcfProviderMarker(content: string, providerId: string, managedCredential?: string): string {
   const bounds = getProviderSectionBounds(content, providerId)
   if (!bounds)
     return content
 
   const lines = content.split('\n')
   const markerPattern = new RegExp(
-    `^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}\\s*$`,
+    `^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}(?:\\s+[a-f0-9]{64})?\\s*$`,
     'i',
   )
-  if (lines.slice(bounds.start, bounds.end).some(line => markerPattern.test(line.trim())))
-    return content
+  const markerIndex = lines.findIndex((line, index) => index >= bounds.start
+    && index < bounds.end
+    && markerPattern.test(line.trim()))
+  const marker = typeof managedCredential === 'string'
+    ? `${ZCF_PROVIDER_MARKER_PREFIX} ${providerId} ${hashConfigValue(managedCredential)}`
+    : `${ZCF_PROVIDER_MARKER_PREFIX} ${providerId}`
 
-  lines.splice(bounds.start + 1, 0, `${ZCF_PROVIDER_MARKER_PREFIX} ${providerId}`)
+  if (markerIndex >= 0) {
+    if (typeof managedCredential === 'string')
+      lines[markerIndex] = marker
+    return lines.join('\n')
+  }
+
+  lines.splice(bounds.start + 1, 0, marker)
   return lines.join('\n')
 }
 
@@ -196,7 +213,11 @@ function ensureZcfProviderMarker(content: string, providerId: string): string {
  * @param providerId - Provider ID
  * @param provider - Provider configuration
  */
-export function upsertCodexProvider(providerId: string, provider: CodexProvider): void {
+export function upsertCodexProvider(
+  providerId: string,
+  provider: CodexProvider,
+  managedCredential?: string,
+): void {
   if (!exists(CODEX_CONFIG_FILE)) {
     ensureDir(CODEX_DIR)
     writeFile(CODEX_CONFIG_FILE, '')
@@ -206,7 +227,7 @@ export function upsertCodexProvider(providerId: string, provider: CodexProvider)
   const existingSection = getProviderSectionBounds(content, providerId)
   const existingLines = existingSection ? content.split('\n').slice(existingSection.start, existingSection.end) : []
   const markerPattern = new RegExp(
-    `^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}\\s*$`,
+    `^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}(?:\\s+[a-f0-9]{64})?\\s*$`,
     'i',
   )
   const hasZcfMarker = existingLines.some(line => markerPattern.test(line.trim()))
@@ -227,7 +248,7 @@ export function upsertCodexProvider(providerId: string, provider: CodexProvider)
   // remove arbitrary provider IDs without mistaking existing user sections
   // for ZCF-managed configuration.
   if (!existingSection || hasZcfMarker)
-    content = ensureZcfProviderMarker(content, providerId)
+    content = ensureZcfProviderMarker(content, providerId, managedCredential)
 
   writeFile(CODEX_CONFIG_FILE, content)
 }

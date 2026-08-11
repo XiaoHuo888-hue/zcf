@@ -4,13 +4,16 @@ import { homedir } from 'node:os'
 import { pathExists } from 'fs-extra'
 import { join } from 'pathe'
 import { exec } from 'tinyexec'
+// Usage: Match Claude MCP sections against the canonical ZCF service templates.
 import { MCP_SERVICE_CONFIGS } from '../config/mcp-services'
 import { getAllWorkflowSkillNames } from '../config/workflows'
 import { LEGACY_ZCF_CONFIG_FILES, SETTINGS_FILE, ZCF_CONFIG_FILE } from '../constants'
 import { i18n } from '../i18n'
+// Usage: Match sensitive values to ZCF ownership fingerprints during cleanup.
 import { hashConfigValue, ZCF_API_ENV_KEYS } from './config-ownership'
 import { readJsonConfig, writeJsonConfig } from './json-config'
 import { moveToTrash } from './trash'
+// Usage: Preserve user content while identifying ZCF-owned uninstall artifacts.
 import {
   asRecord,
   formatHomePath,
@@ -885,18 +888,19 @@ export class ZcfUninstaller {
       if (mcpServers && typeof mcpServers === 'object') {
         const zcfMcpIds = new Set(ZCF_MCP_SERVER_IDS.map(id => id.toLowerCase()))
         for (const key of Object.keys(mcpServers)) {
-          const ownershipHash = typeof zcfManagedMcpServers?.[key.toLowerCase()] === 'string'
+          const ownershipMarker = typeof zcfManagedMcpServers?.[key.toLowerCase()] === 'string'
             ? zcfManagedMcpServers[key.toLowerCase()] as string
             : undefined
           const server = mcpServers[key]
           const serverRecord = asRecord(server)
           const serverEnv = asRecord(serverRecord?.env)
           const isExaOwned = key.toLowerCase() === 'exa'
-            && ownershipHash !== undefined
+            && ownershipMarker !== undefined
             && typeof serverEnv?.EXA_API_KEY === 'string'
-            && ownershipHash === hashConfigValue(serverEnv.EXA_API_KEY)
+            && ownershipMarker === hashConfigValue(serverEnv.EXA_API_KEY)
+          const isMarkedOwned = key.toLowerCase() !== 'exa' && ownershipMarker !== undefined
           if (zcfMcpIds.has(key.toLowerCase())
-            && (key.toLowerCase() !== 'exa' || isExaOwned)
+            && (isMarkedOwned || isExaOwned)
             && isZcfMcpServerConfig(key, server)) {
             delete mcpServers[key]
             result.removedConfigs.push(i18n.t('uninstall:zcfMcpServerRemoved', { key }))
@@ -909,10 +913,21 @@ export class ZcfUninstaller {
       }
 
       if (zcfManagedMcpServers) {
-        delete zcfManagedMcpServers.exa
-        if (Object.keys(zcfManagedMcpServers).length === 0)
-          delete config.zcfManagedMcpServers
-        modified = true
+        const zcfMcpIds = new Set(ZCF_MCP_SERVER_IDS.map(id => id.toLowerCase()))
+        let markerRemoved = false
+        for (const key of Object.keys(zcfManagedMcpServers)) {
+          if (zcfMcpIds.has(key.toLowerCase())) {
+            delete zcfManagedMcpServers[key]
+            markerRemoved = true
+          }
+        }
+        if (markerRemoved) {
+          if (Object.keys(zcfManagedMcpServers).length === 0)
+            delete config.zcfManagedMcpServers
+          else
+            config.zcfManagedMcpServers = zcfManagedMcpServers
+          modified = true
+        }
       }
 
       if (modified)

@@ -1,9 +1,16 @@
+// Usage: Type the supported language passed through Codex uninstall flows.
 import type { SupportedLang } from '../../constants'
+// Usage: Read and update Codex artifacts while preserving ownership-sensitive content.
 import { readFileSync, writeFileSync } from 'node:fs'
+// Usage: Resolve the user's Codex home directory for ownership-scoped cleanup.
 import { homedir } from 'node:os'
+// Usage: Check whether Codex artifacts exist before attempting cleanup.
 import { pathExists } from 'fs-extra'
+// Usage: Build platform-neutral paths for Codex resources.
 import { join } from 'pathe'
+// Usage: Match Codex MCP sections against the canonical ZCF service templates.
 import { MCP_SERVICE_CONFIGS } from '../../config/mcp-services'
+// Usage: Locate Codex configuration, auth, prompt, and legacy resource paths.
 import {
   CODEX_AGENTS_FILE,
   CODEX_AUTH_FILE,
@@ -13,17 +20,22 @@ import {
   LEGACY_ZCF_CONFIG_FILES,
   ZCF_CONFIG_FILE,
 } from '../../constants'
+// Usage: Localize Codex uninstall results and warnings.
 import { i18n } from '../../i18n'
-import { hashConfigValue } from '../config-ownership'
+// Usage: Match credentials and generated prompts to ZCF ownership fingerprints.
+import { getZcfSystemPromptContent, hashConfigValue, isZcfSystemPromptContent } from '../config-ownership'
+// Usage: Read and preserve JSON configuration entries during selective cleanup.
 import { readJsonConfig, writeJsonConfig } from '../json-config'
+// Usage: Parse Codex TOML sections without rewriting user-owned sections.
 import { parseToml } from '../toml-edit'
+// Usage: Move only proven ZCF-owned files to the system trash location.
 import { moveToTrash } from '../trash'
+// Usage: Reuse safe parsing, ownership matching, and user-content preservation helpers.
 import {
   asRecord,
   escapeRegExp,
   formatHomePath,
   getErrorMessage,
-  isZcfOutputStyleContent,
   isZcfSkillContent,
   readTextFile,
 } from '../uninstall-helpers'
@@ -67,15 +79,6 @@ const ZCF_SKILL_NAMES = [
   'bmad-init',
 ] as const
 
-const ZCF_SYSTEM_PROMPT_NAMES = [
-  'engineer-professional',
-  'laowang-engineer',
-  'nekomata-engineer',
-  'ojousama-engineer',
-  'rem-engineer',
-  'leibus-engineer',
-] as const
-
 const ZCF_LEGACY_PROMPT_FILES = [
   'workflow.md',
   'feat.md',
@@ -94,8 +97,17 @@ const ZCF_PROVIDER_MARKER_PREFIX = '# ZCF managed provider:'
 const ZCF_MCP_MARKER_PREFIX = '# ZCF managed MCP:'
 
 function isZcfProviderMarker(line: string, providerId: string): boolean {
-  const pattern = `^${escapeRegExp(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegExp(providerId)}\\s*$`
+  const pattern = `^${escapeRegExp(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegExp(providerId)}(?:\\s+[a-f0-9]{64})?\\s*$`
   return new RegExp(pattern, 'i').test(line.trim())
+}
+
+function getZcfProviderMarkerHash(lines: string[], providerId: string): string | null {
+  const pattern = new RegExp(
+    `^${escapeRegExp(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegExp(providerId)}(?:\\s+([a-f0-9]{64}))?\\s*$`,
+    'i',
+  )
+  const marker = lines.map(line => pattern.exec(line.trim())).find(Boolean)
+  return marker?.[1]?.toLowerCase() || null
 }
 
 function getZcfMcpMarkerHash(lines: string[], serverId: string): string | null {
@@ -105,6 +117,14 @@ function getZcfMcpMarkerHash(lines: string[], serverId: string): string | null {
   )
   const marker = lines.map(line => line.trim()).map(line => pattern.exec(line)).find(Boolean)
   return marker?.[1] || null
+}
+
+function hasZcfMcpMarker(lines: string[], serverId: string): boolean {
+  const pattern = new RegExp(
+    `^${escapeRegExp(ZCF_MCP_MARKER_PREFIX)}\\s*${escapeRegExp(serverId)}(?:\\s+[a-f0-9]{64})?\\s*$`,
+    'i',
+  )
+  return lines.some(line => pattern.test(line.trim()))
 }
 
 function createEmptyCodexUninstallResult(): CodexUninstallResult {
@@ -131,6 +151,7 @@ interface ZcfCodexConfigCleanup {
   content: string
   providerIds: string[]
   authKeys: string[]
+  credentialHashes: string[]
   removedApiConfig: boolean
   removedMcpConfig: boolean
 }
@@ -201,7 +222,7 @@ function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
     const matchesUrl = candidate.url === service.config.url
       && Object.keys(candidate).every(key => key === 'url' || key === 'startup_timeout_sec')
     if (matchesUrl)
-      return serverId !== 'exa' || getZcfMcpMarkerHash(body, serverId) !== null
+      return hasZcfMcpMarker(body, serverId)
 
     if (serverId === 'mcp-deepwiki') {
       const candidateArgs = Array.isArray(candidate.args) ? candidate.args : []
@@ -210,6 +231,7 @@ function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
         && candidateArgs.length === 0
         && Object.keys(candidateEnv).length === 0
         && candidate.url === undefined
+        && hasZcfMcpMarker(body, serverId)
     }
     return false
   }
@@ -243,6 +265,8 @@ function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
     return false
   if (Object.keys(expectedEnv).some(key => !Object.prototype.hasOwnProperty.call(candidateEnv, key)))
     return false
+  if (!hasZcfMcpMarker(body, serverId))
+    return false
 
   return Object.entries(expectedEnv).every(([key, value]) => {
     if (serverId === 'exa' && key === 'EXA_API_KEY') {
@@ -251,11 +275,6 @@ function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
     }
     return candidateEnv[key] === value
   })
-}
-
-function isZcfLanguageDirective(content: string): boolean {
-  return /^\*\*Most Important:\s*Always respond in [^*]+\*\*$/i.test(content.trim())
-    || /^Always respond in [^\r\n]+$/i.test(content.trim())
 }
 
 function isZcfLegacyPrompt(fileName: string, content: string): boolean {
@@ -297,6 +316,7 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
   )
   const providerIds: string[] = []
   const authKeys: string[] = []
+  const credentialHashes: string[] = []
   const output: string[] = []
 
   let skippedSection: 'api' | 'mcp' | null = null
@@ -334,6 +354,9 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       if (removeProvider) {
         skippedSection = 'api'
         providerIds.push(providerId)
+        const providerMarkerHash = getZcfProviderMarkerHash(sections.get(currentSection) || [], providerId)
+        if (providerMarkerHash)
+          credentialHashes.push(providerMarkerHash)
         removedApiConfig = true
         continue
       }
@@ -379,6 +402,7 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
     content: output.join('\n').replace(/\n{3,}/g, '\n\n'),
     providerIds: [...new Set(providerIds)],
     authKeys: [...new Set(authKeys)],
+    credentialHashes: [...new Set(credentialHashes)],
     removedApiConfig,
     removedMcpConfig,
   }
@@ -513,9 +537,8 @@ export class CodexUninstaller {
     try {
       if (await pathExists(CODEX_AGENTS_FILE)) {
         const content = readTextFile(CODEX_AGENTS_FILE)
-        const ownsWholeFile = content !== null
-          && (isZcfLanguageDirective(content)
-            || ZCF_SYSTEM_PROMPT_NAMES.some(styleName => isZcfOutputStyleContent(styleName, content)))
+        const promptOwnership = content === null ? null : getZcfSystemPromptContent(content)
+        const ownsWholeFile = content !== null && isZcfSystemPromptContent(content)
 
         if (ownsWholeFile) {
           const trashResult = await moveToTrash(CODEX_AGENTS_FILE)
@@ -530,12 +553,15 @@ export class CodexUninstaller {
           }
         }
         else if (content !== null) {
-          const cleanedContent = content
+          const contentBody = promptOwnership?.body ?? content
+          const cleanedContent = contentBody
             .replace(/\*\*Most Important:\s*Always respond in [^*]+\*\*\s*/gi, '')
             .trimEnd()
-          if (cleanedContent !== content.trimEnd()) {
+          const directiveRemoved = cleanedContent !== contentBody.trimEnd()
+          if (promptOwnership !== null || directiveRemoved) {
             writeFileSync(CODEX_AGENTS_FILE, `${cleanedContent}\n`)
-            result.removedConfigs.push(i18n.t('codex:zcfLanguageDirectiveRemoved'))
+            if (directiveRemoved)
+              result.removedConfigs.push(i18n.t('codex:zcfLanguageDirectiveRemoved'))
           }
         }
         result.success = !ownsWholeFile || result.warnings.length === 0
@@ -863,16 +889,18 @@ export class CodexUninstaller {
       if (cleanup.removedApiConfig && await pathExists(CODEX_AUTH_FILE)) {
         const auth = readJsonConfig<Record<string, unknown>>(CODEX_AUTH_FILE) || {}
         const authKeys = new Set([...cleanup.authKeys, ...cleanup.providerIds])
-        const removedCredentialValues = new Set<string>()
+        const credentialHashes = new Set(cleanup.credentialHashes)
+        const removedCredentialHashes = new Set<string>()
         let authModified = false
 
         for (const key of authKeys) {
           if (!Object.prototype.hasOwnProperty.call(auth, key))
             continue
           const value = auth[key]
-          if (typeof value === 'string')
-            removedCredentialValues.add(value)
+          if (typeof value !== 'string' || !credentialHashes.has(hashConfigValue(value)))
+            continue
           delete auth[key]
+          removedCredentialHashes.add(hashConfigValue(value))
           authModified = true
         }
 
@@ -881,7 +909,7 @@ export class CodexUninstaller {
         // removed ZCF provider; unrelated user credentials must survive.
         if (!authKeys.has('OPENAI_API_KEY')
           && typeof auth.OPENAI_API_KEY === 'string'
-          && removedCredentialValues.has(auth.OPENAI_API_KEY)) {
+          && removedCredentialHashes.has(hashConfigValue(auth.OPENAI_API_KEY))) {
           delete auth.OPENAI_API_KEY
           authModified = true
         }

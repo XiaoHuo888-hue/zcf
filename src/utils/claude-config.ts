@@ -1,7 +1,10 @@
 import type { ClaudeConfiguration, McpServerConfig } from '../types'
 import { join } from 'pathe'
+// Usage: Identify the canonical MCP templates whose ownership markers ZCF writes.
+import { MCP_SERVICE_CONFIGS } from '../config/mcp-services'
 import { ClAUDE_CONFIG_FILE, CLAUDE_DIR, CLAUDE_VSC_CONFIG_FILE } from '../constants'
 import { ensureI18nInitialized, i18n } from '../i18n'
+// Usage: Persist fingerprints and ownership markers for managed Claude settings.
 import { createConfigValueHashes, hashConfigValue } from './config-ownership'
 import { backupJsonConfig, readJsonConfig, writeJsonConfig } from './json-config'
 import { deepClone } from './object-utils'
@@ -37,14 +40,18 @@ export function mergeMcpServers(
   // Merge new servers into existing config
   Object.assign(config.mcpServers, newServers)
 
-  const exaConfig = Object.entries(newServers).find(([id]) => id.toLowerCase() === 'exa')?.[1]
-  const exaApiKey = exaConfig?.env?.EXA_API_KEY
-  if (typeof exaApiKey === 'string') {
-    config.zcfManagedMcpServers = {
-      ...(config.zcfManagedMcpServers || {}),
-      exa: hashConfigValue(exaApiKey),
-    }
+  const managedMcpServers = { ...(config.zcfManagedMcpServers || {}) }
+  for (const [id, server] of Object.entries(newServers)) {
+    if (!MCP_SERVICE_CONFIGS.some(service => service.id.toLowerCase() === id.toLowerCase()))
+      continue
+
+    const apiKey = id.toLowerCase() === 'exa' ? server.env?.EXA_API_KEY : undefined
+    managedMcpServers[id.toLowerCase()] = typeof apiKey === 'string'
+      ? hashConfigValue(apiKey)
+      : 'managed'
   }
+  if (Object.keys(managedMcpServers).length > 0)
+    config.zcfManagedMcpServers = managedMcpServers
 
   return config
 }
