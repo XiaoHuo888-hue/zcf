@@ -9,7 +9,11 @@ vi.mock('../../../../src/utils/fs-operations', () => ({
 
 const { exists, readFile, writeFile } = await import('../../../../src/utils/fs-operations')
 const { hashConfigValue } = await import('../../../../src/utils/config-ownership')
-const { updateCodexApiFields, upsertCodexMcpService, upsertCodexProvider } = await import('../../../../src/utils/code-tools/codex-toml-updater')
+const {
+  updateCodexApiFields,
+  upsertCodexMcpService,
+  upsertCodexProvider,
+} = await import('../../../../src/utils/code-tools/codex-toml-updater')
 
 const mockExists = vi.mocked(exists)
 const mockReadFile = vi.mocked(readFile)

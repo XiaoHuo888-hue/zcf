@@ -138,14 +138,38 @@ const LEGACY_CODEX_PROMPT_FINGERPRINTS: Record<string, string[]> = {
 }
 
 const LEGACY_CODEX_SKILL_FINGERPRINTS: Record<string, string[]> = {
-  'init-project': ['fe1820493a288ebcfc6d32b4c405ee4c745aa4d88c2aa42139206a32ca747044', '81057af0a609a216dbeffbca9b773e744d4dc614c50c0dbb27a8eaad7df79548'],
-  'workflow': ['62b0f57c8a69dd3c5d35a4703694dd5b817994ab19e55fb7206b0501ba9bdc6f', '83263da649d5f3c2a2f45291da707ba12adb1e7fff9185ad9efc978bd6db4bb9'],
-  'feat': ['5e5ad8b61d0e35438f4d3f657168e03ee299e88840cc16e9b0d3aae000da3408', '0ea5488205603801e3768f39d4655da757d02465367da10053b52f79eab1e2e9'],
-  'git-commit': ['dad91bef51bc24d9290d79ef69657ae9d7e489ce84bb655841f8f778fcafac9c', '4a95b86c83f4d2bb3b6618cbd30220b5d1e62496010ddaa4855f0901addfbde4'],
-  'git-rollback': ['4dc78b75feb78fd97a9db3d009c5b51c2ec64900ada19abcc93b74fb8d59b7db', 'acaf37b96577ec104b2fcacd962f1368ce54a3c8bb9dae85469779c0453034fb'],
-  'git-clean-branches': ['c6b9c9ddf120af2c3aebf06ced3729604b7d57f24a606ad0afb16f8e0e10e183', '33b7a501b3c697cbc13d60fc16a2ed43403b2a50b7f20f78e4683e80dd38c23e'],
-  'git-worktree': ['c1fc758330ec4fbbac5aa08d1b9c8a0dc26df7dcbe63bd3315c3100b9b51e77a', '97383f55c431321c45f543c9c8470329e93789164de5ab6013c543c1834ae539'],
-  'bmad-init': ['d1f0c99deb1c779e54943643f3d55dd38a57ddfc788edeee2b953dbeb6740e08', '075253f5484f859f71d4c9af37eda901ea7d47cd894fe1ea85bf781453d41b46'],
+  'init-project': [
+    'fe1820493a288ebcfc6d32b4c405ee4c745aa4d88c2aa42139206a32ca747044',
+    '81057af0a609a216dbeffbca9b773e744d4dc614c50c0dbb27a8eaad7df79548',
+  ],
+  'workflow': [
+    '62b0f57c8a69dd3c5d35a4703694dd5b817994ab19e55fb7206b0501ba9bdc6f',
+    '83263da649d5f3c2a2f45291da707ba12adb1e7fff9185ad9efc978bd6db4bb9',
+  ],
+  'feat': [
+    '5e5ad8b61d0e35438f4d3f657168e03ee299e88840cc16e9b0d3aae000da3408',
+    '0ea5488205603801e3768f39d4655da757d02465367da10053b52f79eab1e2e9',
+  ],
+  'git-commit': [
+    'dad91bef51bc24d9290d79ef69657ae9d7e489ce84bb655841f8f778fcafac9c',
+    '4a95b86c83f4d2bb3b6618cbd30220b5d1e62496010ddaa4855f0901addfbde4',
+  ],
+  'git-rollback': [
+    '4dc78b75feb78fd97a9db3d009c5b51c2ec64900ada19abcc93b74fb8d59b7db',
+    'acaf37b96577ec104b2fcacd962f1368ce54a3c8bb9dae85469779c0453034fb',
+  ],
+  'git-clean-branches': [
+    'c6b9c9ddf120af2c3aebf06ced3729604b7d57f24a606ad0afb16f8e0e10e183',
+    '33b7a501b3c697cbc13d60fc16a2ed43403b2a50b7f20f78e4683e80dd38c23e',
+  ],
+  'git-worktree': [
+    'c1fc758330ec4fbbac5aa08d1b9c8a0dc26df7dcbe63bd3315c3100b9b51e77a',
+    '97383f55c431321c45f543c9c8470329e93789164de5ab6013c543c1834ae539',
+  ],
+  'bmad-init': [
+    'd1f0c99deb1c779e54943643f3d55dd38a57ddfc788edeee2b953dbeb6740e08',
+    '075253f5484f859f71d4c9af37eda901ea7d47cd894fe1ea85bf781453d41b46',
+  ],
 }
 
 // Hashes of the markerless system prompts written to AGENTS.md before the
@@ -189,6 +213,41 @@ function stripLegacyCodexLanguageDirective(content: string): string | null {
   return normalizedContent.slice(0, directive.index).trimEnd()
 }
 
+function removeCodexTomlSection(content: string): string | null {
+  const lines = content.split(/\r?\n/)
+  const output: string[] = []
+  let inCodexSection = false
+  let removed = false
+
+  for (const line of lines) {
+    const trimmedLine = line.trim()
+    if (trimmedLine.startsWith('[') && trimmedLine.endsWith(']')) {
+      const sectionName = trimmedLine.slice(1, -1).trim().toLowerCase()
+      inCodexSection = sectionName === 'codex' || sectionName.startsWith('codex.')
+    }
+
+    if (inCodexSection) {
+      removed = true
+      continue
+    }
+    output.push(line)
+  }
+
+  if (!removed)
+    return null
+
+  return output.join('\n').replace(/\n{3,}/g, '\n\n')
+}
+
+function isLegacyCodexOnlyJsonConfig(config: unknown): boolean {
+  const record = asRecord(config)
+  if (!record || record.codeToolType !== 'codex')
+    return false
+
+  return !Object.prototype.hasOwnProperty.call(record, 'claudeCode')
+    && !Object.prototype.hasOwnProperty.call(record, 'profiles')
+}
+
 const ZCF_PROVIDER_HEADER = /^#\s*---\s*model provider added by ZCF\s*---\s*$/i
 const ZCF_MCP_HEADER = /^#\s*---\s*MCP servers added by ZCF\s*---\s*$/i
 const ZCF_PROVIDER_MARKER_PREFIX = '# ZCF managed provider:'
@@ -197,7 +256,8 @@ const ZCF_TOP_LEVEL_MARKER_PREFIX = '# ZCF managed top-level:'
 const ZCF_MCP_MARKER_PREFIX = '# ZCF managed MCP:'
 
 function isZcfProviderMarker(line: string, providerId: string): boolean {
-  const pattern = `^${escapeRegExp(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegExp(providerId)}(?:\\s+[a-f0-9]{64})?\\s*$`
+  const pattern = `^${escapeRegExp(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegExp(providerId)}`
+    + '(?:\\s+[a-f0-9]{64})?\\s*$'
   return new RegExp(pattern, 'i').test(line.trim())
 }
 
@@ -495,7 +555,15 @@ function isLegacyZcfProviderSection(sectionName: string, body: string[]): boolea
     const provider = providers ? asRecord(providers[providerId]) : null
     if (!provider)
       return false
-    const allowedKeys = new Set(['name', 'base_url', 'wire_api', 'temp_env_key', 'env_key', 'requires_openai_auth', 'model'])
+    const allowedKeys = new Set([
+      'name',
+      'base_url',
+      'wire_api',
+      'temp_env_key',
+      'env_key',
+      'requires_openai_auth',
+      'model',
+    ])
     const requiredKeys = ['name', 'base_url', 'wire_api', 'requires_openai_auth']
     return Object.keys(provider).every(key => allowedKeys.has(key))
       && requiredKeys.every(key => Object.prototype.hasOwnProperty.call(provider, key))
@@ -1302,6 +1370,30 @@ export class CodexUninstaller {
     try {
       for (const configPath of [...new Set(configPaths)]) {
         if (!(await pathExists(configPath)))
+          continue
+
+        if (configPath === ZCF_CONFIG_FILE) {
+          const content = readTextFile(configPath)
+          const cleanedContent = content === null ? null : removeCodexTomlSection(content)
+          if (cleanedContent !== null) {
+            writeFileSync(configPath, cleanedContent)
+            result.removedConfigs.push(i18n.t('codex:zcfApiConfigRemoved'))
+          }
+          continue
+        }
+
+        const content = readTextFile(configPath)
+        if (content === null)
+          continue
+
+        let parsedConfig: unknown
+        try {
+          parsedConfig = JSON.parse(content)
+        }
+        catch {
+          continue
+        }
+        if (!isLegacyCodexOnlyJsonConfig(parsedConfig))
           continue
 
         const trashResult = await moveToTrash(configPath)

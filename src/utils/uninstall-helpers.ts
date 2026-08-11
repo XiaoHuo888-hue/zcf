@@ -56,6 +56,7 @@ export function isZcfOutputStyleContent(styleName: string, content: string): boo
   const outputStyleSectionPattern = new RegExp(
     '^##[ \t]+(?:'
     + 'Style Overview|样式概述|Identity Definition|身份定义|'
+    + 'Core Identity Setting|核心身份设定|'
     + 'Core Behavioral Standards|核心行为规范|Core Behavior Protocols|核心行为协议'
     + ')[ \t]*$',
     'im',

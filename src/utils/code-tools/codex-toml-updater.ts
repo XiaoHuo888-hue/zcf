@@ -135,7 +135,11 @@ function updateTopLevelOwnershipMarker(content: string, field: string, value: st
   const topLevelEnd = firstSectionMatch?.index ?? content.length
   let topLevel = content.slice(0, topLevelEnd)
   const rest = content.slice(topLevelEnd)
-  const markerPattern = new RegExp(`^${escapeRegex(ZCF_TOP_LEVEL_MARKER_PREFIX)}\\s*${escapeRegex(field)}\\s+[a-f0-9]{64}\\s*$`, 'im')
+  const markerPattern = new RegExp(
+    `^${escapeRegex(ZCF_TOP_LEVEL_MARKER_PREFIX)}\\s*${escapeRegex(field)}\\s+`
+    + '[a-f0-9]{64}\\s*$',
+    'im',
+  )
 
   if (value === null) {
     topLevel = topLevel.replace(markerPattern, '').replace(/\n{3,}/g, '\n\n')
@@ -247,8 +251,17 @@ function ensureZcfProviderSnapshotMarker(content: string, providerId: string): s
   const lines = content.split('\n')
   const isOwnershipMarker = (line: string): boolean => {
     const trimmed = line.trim()
-    return new RegExp(`^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}(?:\\s+[a-f0-9]{64})?\\s*$`, 'i').test(trimmed)
-      || new RegExp(`^${escapeRegex(ZCF_PROVIDER_SNAPSHOT_PREFIX)}\\s*${escapeRegex(providerId)}(?:\\s+[a-f0-9]{64})?\\s*$`, 'i').test(trimmed)
+    const providerPattern = new RegExp(
+      `^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}`
+      + '(?:\\s+[a-f0-9]{64})?\\s*$',
+      'i',
+    )
+    const snapshotPattern = new RegExp(
+      `^${escapeRegex(ZCF_PROVIDER_SNAPSHOT_PREFIX)}\\s*${escapeRegex(providerId)}`
+      + '(?:\\s+[a-f0-9]{64})?\\s*$',
+      'i',
+    )
+    return providerPattern.test(trimmed) || snapshotPattern.test(trimmed)
   }
   const body = lines.slice(bounds.start + 1, bounds.end)
     .filter(line => !isOwnershipMarker(line))

@@ -66,7 +66,10 @@ function getOwnedLanguageDirective(content: string): { start: number, end: numbe
     return null
 
   const bodyStart = marker.index + marker[0].length
-  const directive = normalizedContent.slice(bodyStart).match(/^(?:\*\*Most Important:\s*Always respond in [^*]+\*\*|Always respond in [^\n]+)(?:\n|$)/i)
+  const body = normalizedContent.slice(bodyStart)
+  const directive = body.match(
+    /^\*\*Most Important:\s*Always respond in [^*]+\*\*(?:\n|$)/i,
+  ) || body.match(/^Always respond in [^\n]+(?:\n|$)/i)
   if (!directive)
     return null
 

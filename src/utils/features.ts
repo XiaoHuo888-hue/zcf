@@ -732,7 +732,12 @@ async function ensureLanguageDirectiveInAgents(aiOutputLang: string): Promise<vo
 
   // Read current content
   const content = readFile(CODEX_AGENTS_FILE)
-  const { getZcfSystemPromptContent, isZcfSystemPromptContent, markZcfLanguageDirective, markZcfSystemPrompt } = await import('./config-ownership')
+  const {
+    getZcfSystemPromptContent,
+    isZcfSystemPromptContent,
+    markZcfLanguageDirective,
+    markZcfSystemPrompt,
+  } = await import('./config-ownership')
   const promptOwnership = getZcfSystemPromptContent(content)
   const ownsWholePrompt = promptOwnership !== null && isZcfSystemPromptContent(content)
   const contentBody = promptOwnership?.body ?? content
@@ -793,7 +798,13 @@ async function updateCodexLanguageDirective(aiOutputLang: string): Promise<void>
 
   // Read current content
   let content = readFile(CODEX_AGENTS_FILE)
-  const { getZcfSystemPromptContent, isZcfSystemPromptContent, markZcfLanguageDirective, markZcfSystemPrompt, stripZcfLanguageDirective } = await import('./config-ownership')
+  const {
+    getZcfSystemPromptContent,
+    isZcfSystemPromptContent,
+    markZcfLanguageDirective,
+    markZcfSystemPrompt,
+    stripZcfLanguageDirective,
+  } = await import('./config-ownership')
   const promptOwnership = getZcfSystemPromptContent(content)
   const ownsWholePrompt = promptOwnership !== null && isZcfSystemPromptContent(content)
   content = promptOwnership?.body ?? content

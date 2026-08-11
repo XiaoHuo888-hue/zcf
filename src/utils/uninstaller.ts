@@ -22,6 +22,7 @@ import {
   ZCF_API_ENV_KEYS,
 } from './config-ownership'
 import { readJsonConfig, writeJsonConfig } from './json-config'
+import { parseToml } from './toml-edit'
 import { moveToTrash } from './trash'
 // Usage: Preserve user content while identifying ZCF-owned uninstall artifacts.
 import {
@@ -278,10 +279,6 @@ function isZcfMcpServerConfig(serverId: string, server: unknown): boolean {
   })
 }
 
-function isLegacyZcfLanguageDirectiveContent(content: string): boolean {
-  return /^Always respond in [^\r\n]+$/i.test(content.trim())
-}
-
 function stripLegacyZcfLanguageDirective(content: string): string | null {
   const directive = content.match(/^Always respond in [^\r\n]+(?:\r?\n|\r)/i)
   if (!directive)
@@ -293,6 +290,47 @@ function stripLegacyZcfLanguageDirective(content: string): string | null {
 function isZcfOutputStyleFileContent(styleName: string, content: string): boolean {
   return isZcfOutputStyleContent(styleName, content)
     || isLegacyZcfResourceContent(content, LEGACY_ZCF_OUTPUT_STYLE_FINGERPRINTS[styleName] || [])
+}
+
+function getLegacyZcfEnvHashes(): Record<string, string> {
+  try {
+    const content = readFileSync(ZCF_CONFIG_FILE, 'utf8')
+    const config = parseToml<Record<string, unknown>>(content)
+    const claudeCode = asRecord(config.claudeCode)
+    const profiles = asRecord(claudeCode?.profiles)
+    if (!profiles)
+      return {}
+
+    const hashes: Record<string, string> = {}
+    for (const profile of Object.values(profiles)) {
+      const record = asRecord(profile)
+      if (!record)
+        continue
+
+      const authKey = record.authType === 'auth_token'
+        ? 'ANTHROPIC_AUTH_TOKEN'
+        : 'ANTHROPIC_API_KEY'
+      if (typeof record.apiKey === 'string')
+        hashes[authKey] = hashConfigValue(record.apiKey)
+      if (typeof record.baseUrl === 'string')
+        hashes.ANTHROPIC_BASE_URL = hashConfigValue(record.baseUrl)
+
+      const modelFields: Array<[string, string]> = [
+        ['primaryModel', 'ANTHROPIC_MODEL'],
+        ['defaultHaikuModel', 'ANTHROPIC_DEFAULT_HAIKU_MODEL'],
+        ['defaultSonnetModel', 'ANTHROPIC_DEFAULT_SONNET_MODEL'],
+        ['defaultOpusModel', 'ANTHROPIC_DEFAULT_OPUS_MODEL'],
+      ]
+      for (const [profileField, envKey] of modelFields) {
+        if (typeof record[profileField] === 'string')
+          hashes[envKey] = hashConfigValue(record[profileField] as string)
+      }
+    }
+    return hashes
+  }
+  catch {
+    return {}
+  }
 }
 
 function isZcfLegacyCommand(filePath: string, content: string): boolean {
@@ -323,7 +361,7 @@ function isZcfLegacyAgent(filePath: string, content: string): boolean {
     return false
 
   return /^color:[ \t]*\S+/im.test(content)
-    && /CLAUDE\.md|project planning|UI\/UX|date command|当前时间/i.test(content)
+    && /CLAUDE\.md|project planning|项目规划|UI\/UX|date command|当前时间|当前日期和时间/i.test(content)
 }
 
 function getZcfTrashWarning(resource: string, error: string): string {
@@ -869,6 +907,9 @@ export class ZcfUninstaller {
         : null
       const hasZcfApiMarker = claudeVscConfig?.primaryApiKey === 'zcf'
       const zcfManagedEnvHashes = asRecord(claudeVscConfig?.zcfManagedEnvHashes)
+      const legacyZcfEnvHashes = hasZcfApiMarker && zcfManagedEnvHashes === null
+        ? getLegacyZcfEnvHashes()
+        : null
       const zcfManagedSettingsFields = new Set(
         Array.isArray(claudeVscConfig?.zcfManagedSettingsFields)
           ? claudeVscConfig.zcfManagedSettingsFields.filter((field): field is string => typeof field === 'string')
@@ -897,6 +938,7 @@ export class ZcfUninstaller {
             && zcfManagedEnvHashes === null
             && ZCF_API_ENV_KEYS.has(key)
             && typeof env[key] === 'string'
+            && legacyZcfEnvHashes?.[key] === hashConfigValue(env[key])
           if (isTemplateValue || isMarkedApiValue || isLegacyMarkedApiValue) {
             delete env[key]
             result.removedConfigs.push(i18n.t('uninstall:zcfSettingsEnvRemoved', { key }))
@@ -1131,8 +1173,7 @@ export class ZcfUninstaller {
 
       const content = String(readFileSync(claudeMdPath, 'utf8'))
       let cleanupFailed = false
-      const isLegacyWholeFile = isLegacyZcfLanguageDirectiveContent(content)
-      if (isZcfLanguageDirectiveContent(content) || isLegacyWholeFile) {
+      if (isZcfLanguageDirectiveContent(content)) {
         const trashResult = await moveToTrash(claudeMdPath)
         if (!trashResult[0]?.success) {
           cleanupFailed = true
@@ -1231,7 +1272,8 @@ export class ZcfUninstaller {
 
         const content = readTextFile(filePath)
         const isAgent = filePath.includes('/agents/')
-        const legacyFingerprints = LEGACY_ZCF_RESOURCE_FINGERPRINTS[filePath.split('/').pop()?.toLowerCase() || ''] || []
+        const fileName = filePath.split('/').pop()?.toLowerCase() || ''
+        const legacyFingerprints = LEGACY_ZCF_RESOURCE_FINGERPRINTS[fileName] || []
         const isMarkedResource = content !== null
           && isZcfResourceContent(content)
           && (isAgent

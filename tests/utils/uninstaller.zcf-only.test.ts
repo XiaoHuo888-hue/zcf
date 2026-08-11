@@ -80,11 +80,27 @@ const mockMoveToTrash = vi.mocked(moveToTrash)
 
 function zcfProviderOwnership(providerId: string, body: string, credential?: string): string {
   const credentialMarker = credential === undefined ? '' : ` ${hashConfigValue(credential)}`
-  return `# ZCF managed provider: ${providerId}${credentialMarker}\n# ZCF managed provider snapshot: ${providerId} ${hashConfigValue(body)}\n${body}`
+  return [
+    `# ZCF managed provider: ${providerId}${credentialMarker}`,
+    `# ZCF managed provider snapshot: ${providerId} ${hashConfigValue(body)}`,
+    body,
+  ].join('\n')
 }
 
 function zcfTopLevelOwnership(field: string, value: string): string {
   return `# ZCF managed top-level: ${field} ${hashConfigValue(value)}`
+}
+
+function isCodexConfigOrAuthPath(filePath: string): boolean {
+  return filePath.endsWith('/config.toml') || filePath.endsWith('/auth.json')
+}
+
+function isCodexPromptPath(filePath: string): boolean {
+  return filePath.endsWith('/prompts') || filePath.includes('/prompts/')
+}
+
+function isGlobalInitProjectPath(filePath: string): boolean {
+  return filePath.endsWith('/init-project') || filePath.endsWith('/init-project/SKILL.md')
 }
 
 describe('zcf-only uninstall', () => {
@@ -347,6 +363,12 @@ disable-model-invocation: true
           return { primaryApiKey: 'zcf' }
         return { env: { ANTHROPIC_API_KEY: 'legacy-key', USER_ENV: 'keep' } }
       })
+      mockReadFileSync.mockImplementation((filePath: any) => {
+        if (String(filePath).endsWith('/config.toml')) {
+          return '[claudeCode.profiles.legacy]\nauthType = "api_key"\napiKey = "legacy-key"\n'
+        }
+        return ''
+      })
 
       const result = await new ZcfUninstaller().removeZcfSettings()
 
@@ -356,9 +378,36 @@ disable-model-invocation: true
       })
     })
 
+    it('preserves API environment values changed after a legacy setup', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => {
+        return filePath === '/home/user/.claude/settings.json' || filePath === '/home/user/.claude/config.json'
+      })
+      mockReadJsonConfig.mockImplementation((filePath: string) => {
+        if (filePath.endsWith('/config.json'))
+          return { primaryApiKey: 'zcf' }
+        return { env: { ANTHROPIC_API_KEY: 'user-key' } }
+      })
+      mockReadFileSync.mockImplementation((filePath: any) => {
+        if (String(filePath).endsWith('/config.toml')) {
+          return '[claudeCode.profiles.legacy]\nauthType = "api_key"\napiKey = "legacy-key"\n'
+        }
+        return ''
+      })
+
+      const result = await new ZcfUninstaller().removeZcfSettings()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteJsonConfig).not.toHaveBeenCalled()
+    })
+
     it('strips the ZCF language directive while preserving appended user content', async () => {
       mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.claude/CLAUDE.md')
-      mockReadFileSync.mockReturnValue(`${markZcfLanguageDirective('Always respond in English')}\n# User instructions\nKeep this content.\n`)
+      mockReadFileSync.mockReturnValue([
+        markZcfLanguageDirective('Always respond in English'),
+        '# User instructions',
+        'Keep this content.',
+        '',
+      ].join('\n'))
 
       const result = await new ZcfUninstaller().removeZcfClaudeMd()
 
@@ -378,12 +427,14 @@ disable-model-invocation: true
       const result = await new ZcfUninstaller().removeZcfClaudeMd()
 
       expect(result.success).toBe(true)
-      expect(mockMoveToTrash).toHaveBeenCalledWith('/home/user/.claude/CLAUDE.md')
-      expect(mockWriteFileSync).not.toHaveBeenCalled()
+      expect(mockMoveToTrash).not.toHaveBeenCalled()
+      expect(mockWriteFileSync).toHaveBeenCalledWith('/home/user/.claude/CLAUDE.md', '')
     })
 
     it('recognizes ZCF output styles with CRLF line endings', async () => {
-      mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.claude/output-styles/engineer-professional.md')
+      mockPathExists.mockImplementation(async (filePath: string) => (
+        filePath === '/home/user/.claude/output-styles/engineer-professional.md'
+      ))
       const styleContent = `---\r
 name: engineer-professional\r
 description: ZCF style\r
@@ -391,7 +442,7 @@ description: ZCF style\r
 \r
 # Engineer Professional Output Style\r
 \r
-## Style Overview\r
+## Core Identity Setting\r
 \r
 ZCF style content.\r
 `
@@ -404,7 +455,9 @@ ZCF style content.\r
     })
 
     it('removes a markerless legacy output style', async () => {
-      mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.claude/output-styles/engineer-professional.md')
+      mockPathExists.mockImplementation(async (filePath: string) => (
+        filePath === '/home/user/.claude/output-styles/engineer-professional.md'
+      ))
       mockReadFileSync.mockReturnValue(legacyOutputStyleContent)
 
       const result = await new ZcfUninstaller().removeZcfOutputStyles()
@@ -693,13 +746,18 @@ ZCF
     })
 
     it('removes legacy workflow commands and agents only when their content is owned', async () => {
-      mockPathExists.mockImplementation(async (filePath: string) => filePath.includes('/commands/') || filePath.includes('/agents/'))
+      mockPathExists.mockImplementation(async (filePath: string) => (
+        filePath.includes('/commands/') || filePath.includes('/agents/')
+      ))
       mockReadFileSync.mockImplementation((filePath: any) => {
         const normalizedPath = String(filePath)
         const fileName = normalizedPath.split('/').pop() || ''
         if (normalizedPath.includes('/agents/')) {
           const name = fileName.replace(/\.md$/, '')
-          return markZcfResourceContent(`---\nname: ${name}\ncolor: blue\n---\nCLAUDE.md project planning\n`)
+          const description = name === 'init-architect'
+            ? '项目规划 当前日期和时间'
+            : 'CLAUDE.md project planning'
+          return markZcfResourceContent(`---\nname: ${name}\ncolor: blue\n---\n${description}\n`)
         }
         if (fileName === 'workflow.md' && !normalizedPath.includes('/commands/zcf/'))
           return markZcfResourceContent('structured six-phase workflow')
@@ -736,7 +794,7 @@ ZCF
     })
 
     it('reports global skill trash failures and filesystem errors', async () => {
-      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/init-project') || filePath.endsWith('/init-project/SKILL.md'))
+      mockPathExists.mockImplementation(async (filePath: string) => isGlobalInitProjectPath(filePath))
       mockReadFileSync.mockReturnValue(markZcfResourceContent(`---
 name: init-project
 disable-model-invocation: true
@@ -755,7 +813,7 @@ disable-model-invocation: true
     })
 
     it('preserves a marked global skill directory with extra user files', async () => {
-      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/init-project') || filePath.endsWith('/init-project/SKILL.md'))
+      mockPathExists.mockImplementation(async (filePath: string) => isGlobalInitProjectPath(filePath))
       mockReadFileSync.mockReturnValue(markZcfResourceContent(`---
 name: init-project
 disable-model-invocation: true
@@ -801,13 +859,55 @@ disable-model-invocation: true
         errors: [],
         warnings: ['warning'],
       })
-      vi.spyOn(uninstaller, 'removeZcfClaudeVscConfig').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
-      vi.spyOn(uninstaller, 'removeZcfClaudeMd').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
-      vi.spyOn(uninstaller, 'removeZcfOutputStyles').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
-      vi.spyOn(uninstaller, 'removeZcfWorkflowArtifacts').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
-      vi.spyOn(uninstaller, 'removeZcfGlobalSkills').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
-      vi.spyOn(uninstaller, 'removeZcfConfig').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
-      vi.spyOn(uninstaller, 'removeLegacyZcfConfigs').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
+      vi.spyOn(uninstaller, 'removeZcfClaudeVscConfig').mockResolvedValue({
+        success: true,
+        removed: [],
+        removedConfigs: [],
+        errors: [],
+        warnings: [],
+      })
+      vi.spyOn(uninstaller, 'removeZcfClaudeMd').mockResolvedValue({
+        success: true,
+        removed: [],
+        removedConfigs: [],
+        errors: [],
+        warnings: [],
+      })
+      vi.spyOn(uninstaller, 'removeZcfOutputStyles').mockResolvedValue({
+        success: true,
+        removed: [],
+        removedConfigs: [],
+        errors: [],
+        warnings: [],
+      })
+      vi.spyOn(uninstaller, 'removeZcfWorkflowArtifacts').mockResolvedValue({
+        success: true,
+        removed: [],
+        removedConfigs: [],
+        errors: [],
+        warnings: [],
+      })
+      vi.spyOn(uninstaller, 'removeZcfGlobalSkills').mockResolvedValue({
+        success: true,
+        removed: [],
+        removedConfigs: [],
+        errors: [],
+        warnings: [],
+      })
+      vi.spyOn(uninstaller, 'removeZcfConfig').mockResolvedValue({
+        success: true,
+        removed: [],
+        removedConfigs: [],
+        errors: [],
+        warnings: [],
+      })
+      vi.spyOn(uninstaller, 'removeLegacyZcfConfigs').mockResolvedValue({
+        success: true,
+        removed: [],
+        removedConfigs: [],
+        errors: [],
+        warnings: [],
+      })
 
       const result = await uninstaller.uninstallZcfConfig()
 
@@ -902,7 +1002,7 @@ args = ["-y", "@upstash/context7-mcp@latest"]
 [custom]
 value = "keep"
 `
-      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml') || filePath.endsWith('/auth.json'))
+      mockPathExists.mockImplementation(async (filePath: string) => isCodexConfigOrAuthPath(filePath))
       mockReadFileSync.mockReturnValue(configContent)
       mockReadJsonConfig.mockReturnValue({
         LEGACY_API_KEY: 'legacy-secret',
@@ -940,7 +1040,7 @@ wire_api = "responses"
 env_key = "LEGACY_API_KEY"
 requires_openai_auth = false
 `
-      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml') || filePath.endsWith('/auth.json'))
+      mockPathExists.mockImplementation(async (filePath: string) => isCodexConfigOrAuthPath(filePath))
       mockReadFileSync.mockReturnValue(configContent)
       mockReadJsonConfig.mockReturnValue({ LEGACY_API_KEY: 'legacy-secret', USER_API_KEY: 'keep' })
 
@@ -1014,7 +1114,16 @@ custom = "keep"
       const configContent = `[mcp_servers.serena]
 # ZCF managed MCP: serena
 command = "uvx"
-args = ["--from", "git+https://github.com/oraios/serena", "serena", "start-mcp-server", "--context", "codex", "--enable-web-dashboard", "false"]
+args = [
+  "--from",
+  "git+https://github.com/oraios/serena",
+  "serena",
+  "start-mcp-server",
+  "--context",
+  "codex",
+  "--enable-web-dashboard",
+  "false",
+]
 `
       mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml'))
       mockReadFileSync.mockReturnValue(configContent)
@@ -1147,7 +1256,7 @@ ${zcfProviderOwnership('custom-provider', zcfProviderBody, 'zcf-secret')}
 name = "Personal Provider"
 temp_env_key = "PERSONAL_API_KEY"
 `
-      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml') || filePath.endsWith('/auth.json'))
+      mockPathExists.mockImplementation(async (filePath: string) => isCodexConfigOrAuthPath(filePath))
       mockReadFileSync.mockReturnValue(configContent)
       mockReadJsonConfig.mockReturnValue({
         CUSTOM_PROVIDER_API_KEY: 'zcf-secret',
@@ -1223,7 +1332,7 @@ model_provider = "personal-provider"
 name = "Personal Provider"
 temp_env_key = "PERSONAL_API_KEY"
 `
-      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml') || filePath.endsWith('/auth.json'))
+      mockPathExists.mockImplementation(async (filePath: string) => isCodexConfigOrAuthPath(filePath))
       mockReadFileSync.mockReturnValue(configContent)
       mockReadJsonConfig.mockReturnValue({
         PERSONAL_API_KEY: 'personal-secret',
@@ -1332,7 +1441,8 @@ model = "user-model"
     })
 
     it('preserves an AGENTS.md after user content is appended to a ZCF prompt', async () => {
-      const prompt = `${markZcfSystemPrompt(`# ZCF system prompt\n\n${markZcfLanguageDirective('**Most Important:Always respond in English**')}`)}
+      const languageDirective = markZcfLanguageDirective('**Most Important:Always respond in English**')
+      const prompt = `${markZcfSystemPrompt(`# ZCF system prompt\n\n${languageDirective}`)}
 # User instructions
 Keep this content.
 `
@@ -1471,7 +1581,8 @@ User-owned content.
       expect(failedResult.warnings).toContain('codex:zcfResourceTrashFailed')
 
       mockMoveToTrash.mockResolvedValue([{ success: true, path: 'test' }])
-      mockReadFileSync.mockReturnValue(`# User prompt\n\n${markZcfLanguageDirective('**Most Important:Always respond in English**')}`)
+      const languageDirective = markZcfLanguageDirective('**Most Important:Always respond in English**')
+      mockReadFileSync.mockReturnValue(`# User prompt\n\n${languageDirective}`)
       const directiveResult = await new CodexUninstaller().removeZcfSystemPrompt()
       expect(directiveResult.success).toBe(true)
       expect(directiveResult.removedConfigs).toContain('codex:zcfLanguageDirectiveRemoved')
@@ -1514,7 +1625,7 @@ User-owned content.
     })
 
     it('recognizes all legacy Codex prompt templates and reports trash failures', async () => {
-      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/prompts') || filePath.includes('/prompts/'))
+      mockPathExists.mockImplementation(async (filePath: string) => isCodexPromptPath(filePath))
       mockReadFileSync.mockImplementation((filePath: any) => {
         const fileName = String(filePath).split('/').pop() || ''
         if (fileName === 'feat.md')
@@ -1542,7 +1653,7 @@ User-owned content.
       expect(missingResult.success).toBe(true)
       expect(missingResult.warnings).toContain('codex:workflowNotFound')
 
-      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/prompts') || filePath.includes('/prompts/'))
+      mockPathExists.mockImplementation(async (filePath: string) => isCodexPromptPath(filePath))
       mockReadFileSync.mockImplementation(() => {
         throw new Error('prompt scan failed')
       })
@@ -1563,7 +1674,7 @@ User-owned content.
 [model_providers.zcf-provider]
 ${zcfProviderOwnership('zcf-provider', zcfProviderBody, 'old-secret')}
 `
-      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml') || filePath.endsWith('/auth.json'))
+      mockPathExists.mockImplementation(async (filePath: string) => isCodexConfigOrAuthPath(filePath))
       mockReadFileSync.mockReturnValue(configContent)
       mockReadJsonConfig.mockReturnValue({ ZCF_PROVIDER_API_KEY: 'changed-by-user', OPENAI_API_KEY: 'user-openai' })
       const preservedResult = await new CodexUninstaller().removeZcfManagedConfig()
@@ -1623,8 +1734,11 @@ extra = "keep"
       expect(writtenContent).not.toContain('[mcp_servers.context7]')
     })
 
-    it('removes owned Codex global skills and preference files safely', async () => {
-      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/workflow') || filePath.endsWith('/workflow/SKILL.md') || filePath.includes('.ufomiao/zcf') || filePath.includes('.zcf-config'))
+    it('removes owned Codex global skills and preserves shared preference files', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/workflow')
+        || filePath.endsWith('/workflow/SKILL.md')
+        || filePath.endsWith('/config.toml')
+        || filePath.endsWith('.zcf-config.json'))
       mockReadFileSync.mockReturnValue(markZcfResourceContent(`---
 name: workflow
 disable-model-invocation: true
@@ -1634,10 +1748,23 @@ disable-model-invocation: true
       expect(skillResult.success).toBe(true)
       expect(skillResult.removed).toContain('~/.agents/skills/workflow/')
 
+      mockReadFileSync.mockImplementation((filePath: any) => {
+        if (String(filePath).endsWith('/config.toml')) {
+          return '[general]\npreferredLang = "en"\n\n[claudeCode]\nprofiles = {}\n\n[codex]\nenabled = true\n'
+        }
+        return JSON.stringify({ codeToolType: 'claude-code', profiles: { keep: {} } })
+      })
       const configResult = await new CodexUninstaller().removeZcfGlobalConfig()
       expect(configResult.success).toBe(true)
-      expect(configResult.removed.length).toBeGreaterThan(0)
+      expect(configResult.removed).toEqual([])
+      expect(configResult.removedConfigs).toContain('codex:zcfApiConfigRemoved')
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.ufomiao/zcf/config.toml',
+        expect.not.stringContaining('[codex]'),
+      )
 
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('.zcf-config.json'))
+      mockReadFileSync.mockReturnValue(JSON.stringify({ codeToolType: 'codex' }))
       mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
       const failedResult = await new CodexUninstaller().removeZcfGlobalConfig()
       expect(failedResult.success).toBe(false)
@@ -1658,11 +1785,41 @@ disable-model-invocation: true
 
     it('merges Codex ZCF component failures into the final result', async () => {
       const uninstaller = new CodexUninstaller()
-      vi.spyOn(uninstaller, 'removeZcfManagedConfig').mockResolvedValue({ success: false, removed: [], removedConfigs: [], errors: ['config failed'], warnings: [] })
-      vi.spyOn(uninstaller, 'removeZcfSystemPrompt').mockResolvedValue({ success: true, removed: ['AGENTS.md'], removedConfigs: [], errors: [], warnings: [] })
-      vi.spyOn(uninstaller, 'removeZcfWorkflow').mockResolvedValue({ success: true, removed: [], removedConfigs: ['workflow'], errors: [], warnings: ['warning'] })
-      vi.spyOn(uninstaller, 'removeZcfGlobalSkills').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
-      vi.spyOn(uninstaller, 'removeZcfGlobalConfig').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
+      vi.spyOn(uninstaller, 'removeZcfManagedConfig').mockResolvedValue({
+        success: false,
+        removed: [],
+        removedConfigs: [],
+        errors: ['config failed'],
+        warnings: [],
+      })
+      vi.spyOn(uninstaller, 'removeZcfSystemPrompt').mockResolvedValue({
+        success: true,
+        removed: ['AGENTS.md'],
+        removedConfigs: [],
+        errors: [],
+        warnings: [],
+      })
+      vi.spyOn(uninstaller, 'removeZcfWorkflow').mockResolvedValue({
+        success: true,
+        removed: [],
+        removedConfigs: ['workflow'],
+        errors: [],
+        warnings: ['warning'],
+      })
+      vi.spyOn(uninstaller, 'removeZcfGlobalSkills').mockResolvedValue({
+        success: true,
+        removed: [],
+        removedConfigs: [],
+        errors: [],
+        warnings: [],
+      })
+      vi.spyOn(uninstaller, 'removeZcfGlobalConfig').mockResolvedValue({
+        success: true,
+        removed: [],
+        removedConfigs: [],
+        errors: [],
+        warnings: [],
+      })
 
       const result = await uninstaller.uninstallZcfConfig()
 
