@@ -14,7 +14,7 @@ import { readZcfConfig } from '../utils/zcf-config'
 export interface UninstallOptions {
   lang?: SupportedLang
   codeType?: CodeToolType | string
-  mode?: 'complete' | 'custom' | 'interactive'
+  mode?: 'complete' | 'custom' | 'zcf' | 'zcf-only' | 'interactive'
   items?: UninstallItem[] | string // Can be array or comma-separated string from CLI
 }
 
@@ -57,7 +57,11 @@ export async function uninstall(options: UninstallOptions = {}): Promise<void> {
     // For Codex, use Codex-specific uninstaller
     if (codeType === 'codex') {
       const { runCodexUninstall } = await import('../utils/code-tools/codex')
-      await runCodexUninstall()
+      await runCodexUninstall({
+        lang: options.lang,
+        mode: options.mode,
+        items: typeof options.items === 'string' ? options.items : options.items?.join(','),
+      })
       return
     }
 
@@ -66,6 +70,10 @@ export async function uninstall(options: UninstallOptions = {}): Promise<void> {
     if (options.mode && options.mode !== 'interactive') {
       if (options.mode === 'complete') {
         await executeCompleteUninstall(uninstaller)
+        return
+      }
+      else if (options.mode === 'zcf' || options.mode === 'zcf-only') {
+        await executeZcfOnlyUninstall(uninstaller)
         return
       }
       else if (options.mode === 'custom' && options.items) {
@@ -100,7 +108,7 @@ async function showInteractiveUninstall(uninstaller: ZcfUninstaller): Promise<vo
   console.log('')
 
   // Main choice: complete vs custom
-  const { mainChoice } = await inquirer.prompt<{ mainChoice: 'complete' | 'custom' }>({
+  const { mainChoice } = await inquirer.prompt<{ mainChoice: 'complete' | 'zcf' | 'custom' }>({
     type: 'list',
     name: 'mainChoice',
     message: i18n.t('uninstall:selectMainOption'),
@@ -109,6 +117,11 @@ async function showInteractiveUninstall(uninstaller: ZcfUninstaller): Promise<vo
         name: `${i18n.t('uninstall:completeUninstall')} - ${ansis.gray(i18n.t('uninstall:completeUninstallDesc'))}`,
         value: 'complete',
         short: i18n.t('uninstall:completeUninstall'),
+      },
+      {
+        name: `${i18n.t('uninstall:zcfOnlyUninstall')} - ${ansis.gray(i18n.t('uninstall:zcfOnlyUninstallDesc'))}`,
+        value: 'zcf',
+        short: i18n.t('uninstall:zcfOnlyUninstall'),
       },
       {
         name: `${i18n.t('uninstall:customUninstall')} - ${ansis.gray(i18n.t('uninstall:customUninstallDesc'))}`,
@@ -125,6 +138,9 @@ async function showInteractiveUninstall(uninstaller: ZcfUninstaller): Promise<vo
 
   if (mainChoice === 'complete') {
     await executeCompleteUninstall(uninstaller)
+  }
+  else if (mainChoice === 'zcf') {
+    await executeZcfOnlyUninstall(uninstaller)
   }
   else {
     await showCustomUninstallMenu(uninstaller)
@@ -228,6 +244,30 @@ async function executeCompleteUninstall(uninstaller: ZcfUninstaller): Promise<vo
 
   const result = await uninstaller.completeUninstall()
   displayUninstallResult('complete', [result])
+}
+
+/**
+ * Execute ZCF-only uninstall without removing the code tool or user config.
+ */
+async function executeZcfOnlyUninstall(uninstaller: ZcfUninstaller): Promise<void> {
+  console.log('')
+  console.log(ansis.yellow.bold(i18n.t('uninstall:executingZcfOnly')))
+
+  const confirm = await promptBoolean({
+    message: i18n.t('uninstall:confirmZcfOnly'),
+    defaultValue: false,
+  })
+
+  if (!confirm) {
+    console.log(ansis.yellow(i18n.t('common:cancelled')))
+    return
+  }
+
+  console.log('')
+  console.log(ansis.cyan(i18n.t('uninstall:processingZcfOnly')))
+
+  const result = await uninstaller.uninstallZcfConfig()
+  displayUninstallResult('custom', [result])
 }
 
 /**

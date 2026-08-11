@@ -191,6 +191,12 @@ function handleUninstallCancellation(): void {
   console.log(ansis.yellow(i18n.t('codex:uninstallCancelled')))
 }
 
+export interface CodexUninstallOptions {
+  lang?: SupportedLang
+  mode?: 'complete' | 'custom' | 'zcf' | 'zcf-only' | 'interactive'
+  items?: CodexUninstallItem[] | string
+}
+
 export function createBackupDirectory(timestamp: string): string {
   const backupBaseDir = join(CODEX_DIR, 'backup')
   const backupDir = join(backupBaseDir, `backup_${timestamp}`)
@@ -1880,7 +1886,7 @@ export async function runCodexUpdate(force = false, skipPrompt = false): Promise
   }
 }
 
-export async function runCodexUninstall(): Promise<void> {
+export async function runCodexUninstall(options: CodexUninstallOptions = {}): Promise<void> {
   ensureI18nInitialized()
 
   // Import CodexUninstaller dynamically to avoid circular dependency
@@ -1888,18 +1894,82 @@ export async function runCodexUninstall(): Promise<void> {
   const zcfConfig = readZcfConfig()
   const preferredLang = zcfConfig?.preferredLang
   const uninstallLang: SupportedLang
-    = preferredLang && SUPPORTED_LANGS.includes(preferredLang as SupportedLang)
-      ? preferredLang as SupportedLang
-      : 'en'
+    = options.lang && SUPPORTED_LANGS.includes(options.lang)
+      ? options.lang
+      : preferredLang && SUPPORTED_LANGS.includes(preferredLang as SupportedLang)
+        ? preferredLang as SupportedLang
+        : 'en'
   const uninstaller = new CodexUninstaller(uninstallLang)
 
+  const executeComplete = async (): Promise<void> => {
+    const confirm = await promptBoolean({
+      message: i18n.t('codex:uninstallPrompt'),
+      defaultValue: false,
+    })
+
+    if (!confirm) {
+      handleUninstallCancellation()
+      return
+    }
+
+    const result = await uninstaller.completeUninstall()
+    displayUninstallResults([result])
+    console.log(ansis.green(i18n.t('codex:uninstallSuccess')))
+  }
+
+  const executeZcfOnly = async (): Promise<void> => {
+    const confirm = await promptBoolean({
+      message: i18n.t('codex:zcfOnlyUninstallPrompt'),
+      defaultValue: false,
+    })
+
+    if (!confirm) {
+      handleUninstallCancellation()
+      return
+    }
+
+    const result = await uninstaller.uninstallZcfConfig()
+    displayUninstallResults([result])
+    console.log(ansis.green(i18n.t('codex:uninstallSuccess')))
+  }
+
+  const executeCustom = async (items: CodexUninstallItem[]): Promise<void> => {
+    if (items.length === 0) {
+      handleUninstallCancellation()
+      return
+    }
+
+    const results = await uninstaller.customUninstall(items)
+    displayUninstallResults(results)
+    console.log(ansis.green(i18n.t('codex:uninstallSuccess')))
+  }
+
+  if (options.mode && options.mode !== 'interactive') {
+    if (options.mode === 'complete') {
+      await executeComplete()
+      return
+    }
+    if (options.mode === 'zcf' || options.mode === 'zcf-only') {
+      await executeZcfOnly()
+      return
+    }
+    if (options.mode === 'custom' && options.items) {
+      const items = typeof options.items === 'string'
+        ? options.items.split(',').map(item => item.trim()).filter(Boolean) as CodexUninstallItem[]
+        : options.items
+      await executeCustom(items)
+      return
+    }
+  }
+
   // Step 1: Mode selection
-  const { mode } = await inquirer.prompt<{ mode: 'complete' | 'custom' | null }>([{
+  const { mode } = await inquirer.prompt<{ mode: 'complete' | 'zcf' | 'custom' | null }>([{
     type: 'list',
     name: 'mode',
     message: i18n.t('codex:uninstallModePrompt'),
     choices: addNumbersToChoices([
       { name: i18n.t('codex:uninstallModeComplete'), value: 'complete' },
+      { name: i18n.t('codex:uninstallModeZcfOnly'), value: 'zcf' },
       { name: i18n.t('codex:uninstallModeCustom'), value: 'custom' },
     ]),
     default: 'complete',
@@ -1912,19 +1982,10 @@ export async function runCodexUninstall(): Promise<void> {
 
   try {
     if (mode === 'complete') {
-      // Step 2a: Complete uninstall
-      const confirm = await promptBoolean({
-        message: i18n.t('codex:uninstallPrompt'),
-        defaultValue: false,
-      })
-
-      if (!confirm) {
-        handleUninstallCancellation()
-        return
-      }
-
-      const result = await uninstaller.completeUninstall()
-      displayUninstallResults([result])
+      await executeComplete()
+    }
+    else if (mode === 'zcf') {
+      await executeZcfOnly()
     }
     else if (mode === 'custom') {
       // Step 2b: Custom uninstall
@@ -1935,16 +1996,8 @@ export async function runCodexUninstall(): Promise<void> {
         choices: addNumbersToChoices(getUninstallOptions()),
       }])
 
-      if (!items || items.length === 0) {
-        handleUninstallCancellation()
-        return
-      }
-
-      const results = await uninstaller.customUninstall(items)
-      displayUninstallResults(results)
+      await executeCustom(items || [])
     }
-
-    console.log(ansis.green(i18n.t('codex:uninstallSuccess')))
   }
   catch (error: any) {
     console.error(ansis.red(`Error during uninstall: ${error.message}`))

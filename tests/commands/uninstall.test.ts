@@ -235,6 +235,25 @@ describe('uninstall command', () => {
 
       expect(mockCustomUninstall).toHaveBeenCalledWith(['output-styles', 'skills'])
     })
+
+    it('should remove only ZCF configuration when mode is zcf', async () => {
+      const mockZcfOnlyUninstall = vi.fn().mockResolvedValue({
+        success: true,
+        removed: [],
+        removedConfigs: ['ZCF settings'],
+        errors: [],
+        warnings: [],
+      })
+
+      mockUninstaller.ZcfUninstaller.mockImplementation(() => ({
+        uninstallZcfConfig: mockZcfOnlyUninstall,
+      }))
+      queuePromptBooleans(true)
+
+      await uninstall({ mode: 'zcf' })
+
+      expect(mockZcfOnlyUninstall).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe('language support', () => {

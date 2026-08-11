@@ -30,6 +30,7 @@ vi.mock('../../../../src/utils/code-tools/codex-uninstaller', () => ({
   CodexUninstaller: vi.fn().mockImplementation(() => ({
     completeUninstall: vi.fn(),
     customUninstall: vi.fn(),
+    uninstallZcfConfig: vi.fn(),
   })),
 }))
 
@@ -74,6 +75,7 @@ describe('runCodexUninstall - Enhanced Version', () => {
   let mockUninstaller: {
     completeUninstall: ReturnType<typeof vi.fn>
     customUninstall: ReturnType<typeof vi.fn>
+    uninstallZcfConfig: ReturnType<typeof vi.fn>
   }
 
   beforeEach(() => {
@@ -82,6 +84,7 @@ describe('runCodexUninstall - Enhanced Version', () => {
     mockUninstaller = {
       completeUninstall: vi.fn(),
       customUninstall: vi.fn(),
+      uninstallZcfConfig: vi.fn(),
     }
 
     mockCodexUninstaller.mockImplementation(() => mockUninstaller as any)
@@ -123,6 +126,7 @@ describe('runCodexUninstall - Enhanced Version', () => {
         message: 'mocked_codex:uninstallModePrompt',
         choices: [
           { name: 'mocked_codex:uninstallModeComplete', value: 'complete' },
+          { name: 'mocked_codex:uninstallModeZcfOnly', value: 'zcf' },
           { name: 'mocked_codex:uninstallModeCustom', value: 'custom' },
         ],
         default: 'complete',
@@ -214,6 +218,30 @@ describe('runCodexUninstall - Enhanced Version', () => {
       expect(mockConsoleLog).toHaveBeenCalledWith('⚠️ Permission denied for backup')
       expect(mockConsoleLog).toHaveBeenCalledWith('❌ Failed to uninstall package')
       expect(mockConsoleLog).toHaveBeenCalledWith('❌ Network error')
+    })
+  })
+
+  describe('zcf-only uninstall mode', () => {
+    it('should remove only ZCF configuration with confirmation', async () => {
+      mockInquirerPrompt.mockResolvedValueOnce({ mode: 'zcf' })
+      vi.mocked(promptBoolean).mockResolvedValueOnce(true)
+      mockUninstaller.uninstallZcfConfig.mockResolvedValue({
+        success: true,
+        removed: ['AGENTS.md'],
+        removedConfigs: ['ZCF API configuration'],
+        errors: [],
+        warnings: [],
+      })
+
+      await runCodexUninstall()
+
+      expect(promptBoolean).toHaveBeenCalledWith({
+        message: 'mocked_codex:zcfOnlyUninstallPrompt',
+        defaultValue: false,
+      })
+      expect(mockUninstaller.uninstallZcfConfig).toHaveBeenCalledTimes(1)
+      expect(mockUninstaller.completeUninstall).not.toHaveBeenCalled()
+      expect(mockUninstaller.customUninstall).not.toHaveBeenCalled()
     })
   })
 
