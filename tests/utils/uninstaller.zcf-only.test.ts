@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('node:fs', () => ({
+  lstatSync: vi.fn(() => ({ isSymbolicLink: () => false })),
   readdirSync: vi.fn(() => ['SKILL.md']),
   readFileSync: vi.fn(),
   writeFileSync: vi.fn(),
@@ -56,7 +57,7 @@ vi.mock('../../src/utils/trash', () => ({
 }))
 
 const { pathExists } = await import('fs-extra')
-const { readdirSync, readFileSync, writeFileSync } = await import('node:fs')
+const { lstatSync, readdirSync, readFileSync, writeFileSync } = await import('node:fs')
 const { readJsonConfig, writeJsonConfig } = await import('../../src/utils/json-config')
 const { moveToTrash } = await import('../../src/utils/trash')
 const {
@@ -73,6 +74,7 @@ const legacyOutputStyleContent = await readFile(
 )
 
 const mockPathExists = vi.mocked(pathExists)
+const mockLstatSync = vi.mocked(lstatSync)
 const mockReadFileSync = vi.mocked(readFileSync)
 const mockWriteFileSync = vi.mocked(writeFileSync)
 const mockReaddirSync = vi.mocked(readdirSync)
@@ -86,6 +88,12 @@ function setPathExistsResult(value: boolean): void {
 
 function setDirectoryEntries(entries: string[]): void {
   mockReaddirSync.mockImplementation(() => entries as unknown as ReturnType<typeof readdirSync>)
+}
+
+function setClaudeSkillLink(value: boolean): void {
+  mockLstatSync.mockImplementation(() => ({
+    isSymbolicLink: () => value,
+  }) as unknown as ReturnType<typeof lstatSync>)
 }
 
 function zcfProviderOwnership(providerId: string, body: string, credential?: string): string {
@@ -119,6 +127,7 @@ describe('zcf-only uninstall', () => {
     setPathExistsResult(false)
     mockMoveToTrash.mockResolvedValue([{ success: true, path: 'test' }])
     setDirectoryEntries(['SKILL.md'])
+    setClaudeSkillLink(false)
   })
 
   describe('claude code', () => {
@@ -565,7 +574,7 @@ ZCF style content.\r
       expect(result.errors).toContain('uninstall:zcfConfigRemovalFailed')
     })
 
-    it('removes the complete template environment without an API marker', async () => {
+    it('preserves template-looking environment values without ownership metadata', async () => {
       mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.claude/settings.json')
       mockReadJsonConfig.mockReturnValue({
         env: {
@@ -574,6 +583,34 @@ ZCF style content.\r
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
           MCP_TIMEOUT: '60000',
         },
+      })
+
+      const result = await new ZcfUninstaller().removeZcfSettings()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteJsonConfig).not.toHaveBeenCalled()
+    })
+
+    it('removes template environment values with ownership fingerprints', async () => {
+      const templateEnv = {
+        DISABLE_TELEMETRY: '1',
+        DISABLE_ERROR_REPORTING: '1',
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+        MCP_TIMEOUT: '60000',
+      }
+      mockPathExists.mockImplementation(async (filePath: string) => (
+        filePath === '/home/user/.claude/settings.json' || filePath === '/home/user/.claude/config.json'
+      ))
+      mockReadJsonConfig.mockImplementation((filePath: string) => {
+        if (filePath.endsWith('/config.json')) {
+          return {
+            zcfManagedSettingsFields: Object.keys(templateEnv).map(key => `env.${key}`),
+            zcfManagedSettingsHashes: Object.fromEntries(
+              Object.entries(templateEnv).map(([key, value]) => [`env.${key}`, hashConfigValue(value)]),
+            ),
+          }
+        }
+        return { env: templateEnv }
       })
 
       const result = await new ZcfUninstaller().removeZcfSettings()
@@ -1109,7 +1146,7 @@ command = "custom"
       ]))
     })
 
-    it('cleans legacy header-owned Codex sections and their auth entries', async () => {
+    it('preserves legacy header-only Codex sections and their auth entries', async () => {
       const configContent = `# --- model provider added by ZCF ---
 [model_providers.legacy-provider]
 name = "Legacy Provider"
@@ -1136,20 +1173,11 @@ value = "keep"
       const result = await new CodexUninstaller().removeZcfManagedConfig()
 
       expect(result.success).toBe(true)
-      expect(mockWriteFileSync).toHaveBeenCalledWith(
-        '/home/user/.codex/config.toml',
-        expect.stringContaining('[custom]\nvalue = "keep"'),
-      )
-      expect(mockWriteFileSync).toHaveBeenCalledWith(
-        '/home/user/.codex/config.toml',
-        expect.not.stringContaining('[model_providers.legacy-provider]'),
-      )
-      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.codex/auth.json', {
-        USER_API_KEY: 'keep',
-      })
+      expect(mockWriteFileSync).not.toHaveBeenCalled()
+      expect(mockWriteJsonConfig).not.toHaveBeenCalled()
     })
 
-    it('removes legacy global fields even when the ZCF header follows a section', async () => {
+    it('preserves legacy global fields when only a ZCF header follows a section', async () => {
       const configContent = `[custom]
 value = "keep"
 
@@ -1171,17 +1199,8 @@ requires_openai_auth = false
       const result = await new CodexUninstaller().removeZcfManagedConfig()
 
       expect(result.success).toBe(true)
-      expect(mockWriteFileSync).toHaveBeenCalledWith(
-        '/home/user/.codex/config.toml',
-        expect.not.stringContaining('model = "gpt-5.2"'),
-      )
-      expect(mockWriteFileSync).toHaveBeenCalledWith(
-        '/home/user/.codex/config.toml',
-        expect.not.stringContaining('model_provider = "legacy-provider"'),
-      )
-      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.codex/auth.json', {
-        USER_API_KEY: 'keep',
-      })
+      expect(mockWriteFileSync).not.toHaveBeenCalled()
+      expect(mockWriteJsonConfig).not.toHaveBeenCalled()
     })
 
     it('preserves user MCP sections appended after the ZCF marker', async () => {
@@ -1224,14 +1243,7 @@ custom = "keep"
       const result = await new CodexUninstaller().removeZcfManagedConfig()
 
       expect(result.success).toBe(true)
-      expect(mockWriteFileSync).toHaveBeenCalledWith(
-        '/home/user/.codex/config.toml',
-        expect.stringContaining('[mcp_servers.context7]\n# ZCF managed MCP: context7\ncommand = "npx"'),
-      )
-      expect(mockWriteFileSync).toHaveBeenCalledWith(
-        '/home/user/.codex/config.toml',
-        expect.stringContaining('custom = "keep"'),
-      )
+      expect(mockWriteFileSync).not.toHaveBeenCalled()
     })
 
     it('recognizes the Codex-specific Serena context while cleaning ZCF MCP config', async () => {
@@ -1361,10 +1373,7 @@ args = ["custom"]
       const result = await new CodexUninstaller().removeZcfManagedConfig()
 
       expect(result.success).toBe(true)
-      expect(mockWriteFileSync).toHaveBeenCalledWith(
-        '/home/user/.codex/config.toml',
-        expect.stringContaining('[mcp_servers.serena]\ncommand = "custom-serena"'),
-      )
+      expect(mockWriteFileSync).not.toHaveBeenCalled()
     })
 
     it('removes arbitrary providers carrying a ZCF ownership marker', async () => {
@@ -1938,6 +1947,23 @@ disable-model-invocation: true
       const failedResult = await new CodexUninstaller().removeZcfGlobalConfig()
       expect(failedResult.success).toBe(false)
       expect(failedResult.warnings).toContain('codex:zcfResourceTrashFailed')
+    })
+
+    it('preserves a canonical skill directory linked by Claude Code', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/workflow')
+        || filePath.endsWith('/workflow/SKILL.md'))
+      mockReadFileSync.mockReturnValue(markZcfResourceContent(`---
+name: workflow
+disable-model-invocation: true
+---
+`))
+      setClaudeSkillLink(true)
+
+      const result = await new CodexUninstaller().removeZcfGlobalSkills()
+
+      expect(result.success).toBe(true)
+      expect(result.removed).toEqual([])
+      expect(mockMoveToTrash).not.toHaveBeenCalled()
     })
 
     it('reports global Codex skill and preference filesystem errors', async () => {

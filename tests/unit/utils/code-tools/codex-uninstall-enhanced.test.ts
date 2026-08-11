@@ -1,4 +1,5 @@
 import type { CodexUninstallItem } from '../../../../src/utils/code-tools/codex-uninstaller'
+// Usage: Type the mocked persisted ZCF configuration used by uninstall tests.
 import type { ZcfConfig } from '../../../../src/utils/zcf-config'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runCodexUninstall } from '../../../../src/utils/code-tools/codex'

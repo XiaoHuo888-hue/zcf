@@ -13,6 +13,7 @@ import {
   addCompletedOnboarding,
   markZcfPermissionEntries,
   markZcfSettingsField,
+  markZcfTemplateEnvValues,
   setPrimaryApiKey,
 } from './claude-config'
 // Usage: Track ownership of the generated language directive.
@@ -141,6 +142,7 @@ export function configureApi(apiConfig: ApiConfig | null): ApiConfig | null {
   // The template is merged into the user's settings during API setup. Record
   // only fields and permission entries that were absent beforehand so a later
   // ZCF-only uninstall cannot remove user-owned values.
+  markZcfTemplateEnvValues(templateSettings.env, existingSettings?.env)
   for (const field of ['includeCoAuthoredBy', 'hooks'] as const) {
     if (!Object.prototype.hasOwnProperty.call(existingSettings || {}, field)
       && Object.prototype.hasOwnProperty.call(settings, field)) {
@@ -291,6 +293,7 @@ export function mergeSettingsFile(templatePath: string, targetPath: string): voi
     // If target doesn't exist, just copy template
     if (!exists(targetPath)) {
       writeJsonConfig(targetPath, templateSettings)
+      markZcfTemplateEnvValues(templateSettings.env, undefined)
       for (const field of ['includeCoAuthoredBy', 'hooks'] as const) {
         if (Object.prototype.hasOwnProperty.call(templateSettings, field))
           markZcfSettingsField(field, templateSettings[field])
@@ -330,6 +333,7 @@ export function mergeSettingsFile(templatePath: string, targetPath: string): voi
 
     // Write merged settings
     writeJsonConfig(targetPath, mergedSettings)
+    markZcfTemplateEnvValues(templateSettings.env, existingSettings.env)
 
     for (const field of ['includeCoAuthoredBy', 'hooks'] as const) {
       if (!Object.prototype.hasOwnProperty.call(existingSettings, field)

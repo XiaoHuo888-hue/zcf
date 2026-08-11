@@ -310,6 +310,18 @@ export function markZcfSettingsField(field: string, value?: unknown): void {
   }
 }
 
+/** Record ownership for template environment values that ZCF newly writes. */
+export function markZcfTemplateEnvValues(
+  templateEnv: Record<string, string | undefined> | undefined,
+  existingEnv: Record<string, string | undefined> | undefined,
+): void {
+  for (const [key, value] of Object.entries(templateEnv || {})) {
+    if (typeof value !== 'string' || Object.prototype.hasOwnProperty.call(existingEnv || {}, key))
+      continue
+    markZcfSettingsField(`env.${key}`, value)
+  }
+}
+
 /** Record the individual permission entries added by ZCF. */
 export function markZcfPermissionEntries(entries: string[]): void {
   const normalizedEntries = [...new Set(entries.filter(entry => typeof entry === 'string' && entry.length > 0))]

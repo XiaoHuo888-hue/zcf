@@ -1,7 +1,7 @@
 // Usage: Type the supported language passed through Codex uninstall flows.
 import type { SupportedLang } from '../../constants'
 // Usage: Read and update Codex artifacts while preserving ownership-sensitive content.
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 // Usage: Resolve the user's Codex home directory for ownership-scoped cleanup.
 import { homedir } from 'node:os'
 // Usage: Check whether Codex artifacts exist before attempting cleanup.
@@ -190,6 +190,15 @@ const LEGACY_CODEX_SYSTEM_PROMPT_FINGERPRINTS = [
   'a87607a9a8e788df025b4ffb336d82e9476755203a5e9ee76f825feb404acfb7',
 ]
 
+function hasClaudeSkillLink(skillName: string): boolean {
+  try {
+    return lstatSync(join(homedir(), '.claude', 'skills', skillName)).isSymbolicLink()
+  }
+  catch {
+    return false
+  }
+}
+
 const LEGACY_CODEX_LANGUAGE_DIRECTIVE = /\n+\*\*Most Important:Always respond in (?:English|Chinese-simplified)\*\*\s*$/i
 
 function getLegacyCodexSystemPromptBody(content: string): string | null {
@@ -214,8 +223,6 @@ function isLegacyCodexOnlyJsonConfig(config: unknown): boolean {
     && !Object.prototype.hasOwnProperty.call(record, 'profiles')
 }
 
-const ZCF_PROVIDER_HEADER = /^#\s*---\s*model provider added by ZCF\s*---\s*$/i
-const ZCF_MCP_HEADER = /^#\s*---\s*MCP servers added by ZCF\s*---\s*$/i
 const ZCF_PROVIDER_MARKER_PREFIX = '# ZCF managed provider:'
 const ZCF_PROVIDER_SNAPSHOT_PREFIX = '# ZCF managed provider snapshot:'
 const ZCF_TOP_LEVEL_MARKER_PREFIX = '# ZCF managed top-level:'
@@ -326,7 +333,6 @@ interface ZcfCodexConfigCleanup {
   providerIds: string[]
   authKeys: string[]
   credentialHashes: string[]
-  legacyAuthKeys: string[]
   removedApiConfig: boolean
   removedMcpConfig: boolean
 }
@@ -439,150 +445,6 @@ function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
   })
 }
 
-function isLegacyZcfMcpSection(sectionName: string, body: string[]): boolean {
-  const serverId = sectionName.slice('mcp_servers.'.length).toLowerCase()
-  if (!ZCF_MCP_SERVER_IDS.has(serverId))
-    return false
-
-  try {
-    const parsed = parseToml<Record<string, unknown>>(`[${sectionName}]\n${body.join('\n')}`)
-    const mcpServers = asRecord(parsed.mcp_servers)
-    const candidate = mcpServers
-      ? asRecord(Object.entries(mcpServers).find(([id]) => id.toLowerCase() === serverId)?.[1])
-      : null
-    const service = MCP_SERVICE_CONFIGS.find(config => config.id.toLowerCase() === serverId)
-    if (!candidate || !service)
-      return false
-
-    const allowedKeys = new Set(['command', 'args', 'env', 'url', 'startup_timeout_sec'])
-    if (Object.keys(candidate).some(key => !allowedKeys.has(key))
-      || (candidate.startup_timeout_sec !== undefined && candidate.startup_timeout_sec !== 30)) {
-      return false
-    }
-
-    if (service.config.url) {
-      if (candidate.url === service.config.url
-        && Object.keys(candidate).every(key => key === 'url' || key === 'startup_timeout_sec')) {
-        return true
-      }
-
-      // DeepWiki's earliest generated config used a command-shaped entry
-      // despite the current template using a URL.
-      return serverId === 'mcp-deepwiki'
-        && candidate.command === serverId
-        && candidate.url === undefined
-        && (Array.isArray(candidate.args) ? candidate.args.length === 0 : candidate.args === undefined)
-        && Object.keys(asRecord(candidate.env) || {}).length === 0
-    }
-
-    if (typeof service.config.command !== 'string' || typeof candidate.command !== 'string')
-      return false
-    const expectedArgs = (service.config.args || []).map(String)
-    if (serverId === 'serena') {
-      const contextIndex = expectedArgs.indexOf('--context')
-      if (contextIndex >= 0 && contextIndex + 1 < expectedArgs.length)
-        expectedArgs[contextIndex + 1] = 'codex'
-    }
-    const candidateArgs = Array.isArray(candidate.args) ? candidate.args.map(String) : []
-    const expectedCandidateArgs = candidate.command === service.config.command
-      ? expectedArgs
-      : candidate.command === 'cmd'
-        ? ['/c', service.config.command, ...expectedArgs]
-        : null
-    if (!expectedCandidateArgs
-      || candidateArgs.length !== expectedCandidateArgs.length
-      || !expectedCandidateArgs.every((arg, index) => candidateArgs[index] === arg)) {
-      return false
-    }
-
-    const expectedEnv = service.config.env || {}
-    const candidateEnv = asRecord(candidate.env) || {}
-    const allowedEnvKeys = new Set([...Object.keys(expectedEnv), 'SYSTEMROOT'])
-    return Object.keys(candidateEnv).every(key => allowedEnvKeys.has(key))
-      && Object.keys(expectedEnv).every(key => Object.prototype.hasOwnProperty.call(candidateEnv, key))
-      && Object.entries(expectedEnv).every(([key, value]) => {
-        // Legacy Exa entries have no credential fingerprint; the old ZCF
-        // header is the ownership evidence for that exact section shape.
-        if (serverId === 'exa' && key === 'EXA_API_KEY')
-          return typeof candidateEnv[key] === 'string'
-        return candidateEnv[key] === value
-      })
-  }
-  catch {
-    return false
-  }
-}
-
-function isLegacyZcfProviderSection(sectionName: string, body: string[]): boolean {
-  try {
-    const parsed = parseToml<Record<string, unknown>>(`[${sectionName}]\n${body.join('\n')}`)
-    const providers = asRecord(parsed.model_providers)
-    const providerId = sectionName.slice('model_providers.'.length)
-    const provider = providers ? asRecord(providers[providerId]) : null
-    if (!provider)
-      return false
-    const allowedKeys = new Set([
-      'name',
-      'base_url',
-      'wire_api',
-      'temp_env_key',
-      'env_key',
-      'requires_openai_auth',
-      'model',
-    ])
-    const requiredKeys = ['name', 'base_url', 'wire_api', 'requires_openai_auth']
-    return Object.keys(provider).every(key => allowedKeys.has(key))
-      && requiredKeys.every(key => Object.prototype.hasOwnProperty.call(provider, key))
-      && typeof provider.name === 'string'
-      && typeof provider.base_url === 'string'
-      && typeof provider.wire_api === 'string'
-      && (typeof provider.temp_env_key === 'string' || typeof provider.env_key === 'string')
-      && typeof provider.requires_openai_auth === 'boolean'
-  }
-  catch {
-    return false
-  }
-}
-
-function getLegacyZcfSections(lines: string[]): Map<string, 'api' | 'mcp'> {
-  const sections = new Map<string, 'api' | 'mcp'>()
-  let activeHeader: 'api' | 'mcp' | null = null
-
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (ZCF_PROVIDER_HEADER.test(trimmed)) {
-      activeHeader = 'api'
-      continue
-    }
-    if (ZCF_MCP_HEADER.test(trimmed)) {
-      activeHeader = 'mcp'
-      continue
-    }
-    const sectionMatch = trimmed.match(/^\[([^\]]+)\]/)
-    if (!sectionMatch)
-      continue
-
-    const sectionName = sectionMatch[1]
-    if (activeHeader === 'api' && sectionName.startsWith('model_providers.')) {
-      sections.set(sectionName, 'api')
-      continue
-    }
-    if (activeHeader === 'mcp' && sectionName.startsWith('mcp_servers.')) {
-      sections.set(sectionName, 'mcp')
-      continue
-    }
-    activeHeader = null
-  }
-
-  return sections
-}
-
-function extractProviderAuthKeys(body: string[]): string[] {
-  return body
-    .map(line => line.trim().match(/^(?:temp_env_key|env_key)\s*=\s*["']([^"']+)["']/)?.[1])
-    .filter((value): value is string => typeof value === 'string')
-}
-
 function isZcfLegacyPrompt(fileName: string, content: string): boolean {
   return /zcf:workflow/i.test(content)
     || /structured six[- ]phase workflow/i.test(content)
@@ -598,14 +460,12 @@ function isLegacyZcfPrompt(fileName: string, content: string): boolean {
 
 /**
  * Remove ZCF-managed Codex TOML sections while preserving user sections.
- * Provider sections require an explicit ZCF marker. Legacy MCP sections are
- * recognized by their exact templates; Exa additionally requires its
- * ownership fingerprint so a user-owned API key is never removed.
+ * Provider and MCP sections require explicit ZCF markers. Exa additionally
+ * requires its ownership fingerprint so a user-owned API key is never removed.
  */
 function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
   const lines = content.split('\n')
   const sections = getSectionBodies(lines)
-  const legacySections = getLegacyZcfSections(lines)
   const removableProviderIds = new Set(
     [...sections.entries()]
       .filter(([section, body]) => {
@@ -617,66 +477,35 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       })
       .map(([section]) => section.slice('model_providers.'.length).toLowerCase()),
   )
-  const legacyProviderIds = new Set(
-    [...legacySections.entries()]
-      .filter(([section, kind]) => kind === 'api'
-        && section.startsWith('model_providers.')
-        && isLegacyZcfProviderSection(section, sections.get(section) || []))
-      .map(([section]) => section.slice('model_providers.'.length).toLowerCase()),
-  )
   const knownMcpSections = new Set(
     [...sections.entries()]
       .filter(([section, body]) => section.startsWith('mcp_servers.') && isKnownZcfMcpSection(section, body))
       .map(([section]) => section),
   )
-  for (const [section, kind] of legacySections) {
-    if (kind === 'mcp' && section.startsWith('mcp_servers.')
-      && isLegacyZcfMcpSection(section, sections.get(section) || [])) {
-      knownMcpSections.add(section)
-    }
-  }
   const providerIds: string[] = []
   const authKeys: string[] = []
   const credentialHashes: string[] = []
-  const legacyAuthKeys: string[] = []
   const output: string[] = []
 
   let skippedSection: 'api' | 'mcp' | null = null
   let removedApiConfig = false
   let removedMcpConfig = false
   let currentSection: string | null = null
-  let zcfGlobalHeaderActive = false
 
   for (const line of lines) {
     const trimmed = line.trim()
-
-    if (ZCF_PROVIDER_HEADER.test(trimmed)) {
-      currentSection = null
-      skippedSection = null
-      zcfGlobalHeaderActive = true
-      removedApiConfig = true
-      continue
-    }
-    if (ZCF_MCP_HEADER.test(trimmed)) {
-      currentSection = null
-      skippedSection = null
-      zcfGlobalHeaderActive = false
-      removedMcpConfig = true
-      continue
-    }
 
     const sectionMatch = trimmed.match(/^\[([^\]]+)\]/)
     if (sectionMatch) {
       currentSection = sectionMatch[1]
       skippedSection = null
-      zcfGlobalHeaderActive = false
 
       const isProviderSection = currentSection.startsWith('model_providers.')
       const isMcpSection = currentSection.startsWith('mcp_servers.')
       const providerId = isProviderSection ? currentSection.slice('model_providers.'.length) : ''
 
       const removeProvider = isProviderSection
-        && (removableProviderIds.has(providerId.toLowerCase()) || legacyProviderIds.has(providerId.toLowerCase()))
+        && removableProviderIds.has(providerId.toLowerCase())
       const removeMcp = isMcpSection && knownMcpSections.has(currentSection)
 
       if (removeProvider) {
@@ -685,8 +514,6 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
         const providerMarkerHash = getZcfProviderMarkerHash(sections.get(currentSection) || [], providerId)
         if (providerMarkerHash)
           credentialHashes.push(providerMarkerHash)
-        if (legacyProviderIds.has(providerId.toLowerCase()))
-          legacyAuthKeys.push(...extractProviderAuthKeys(sections.get(currentSection) || []))
         removedApiConfig = true
         continue
       }
@@ -713,9 +540,7 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       const modelProviderMatch = trimmed.match(/^#?\s*model_provider\s*=\s*["']([^"']+)["']/)
       if (modelProviderMatch) {
         const providerId = modelProviderMatch[1]
-        if (zcfGlobalHeaderActive
-          || isZcfTopLevelFieldOwned(lines, 'model_provider', providerId)
-          || legacyProviderIds.has(providerId.toLowerCase())) {
+        if (isZcfTopLevelFieldOwned(lines, 'model_provider', providerId)) {
           providerIds.push(providerId)
           removedApiConfig = true
           continue
@@ -724,7 +549,7 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       const modelMatch = trimmed.match(/^#?\s*model\s*=\s*["']([^"']+)["']/)
       const model = modelMatch?.[1] || getTopLevelFieldValue(lines, 'model')
       if (model !== null && /^#?\s*model\s*=/.test(trimmed)
-        && (zcfGlobalHeaderActive || isZcfTopLevelFieldOwned(lines, 'model', model))) {
+        && isZcfTopLevelFieldOwned(lines, 'model', model)) {
         removedApiConfig = true
         continue
       }
@@ -738,7 +563,6 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
     providerIds: [...new Set(providerIds)],
     authKeys: [...new Set(authKeys)],
     credentialHashes: [...new Set(credentialHashes)],
-    legacyAuthKeys: [...new Set(legacyAuthKeys)],
     removedApiConfig,
     removedMcpConfig,
   }
@@ -1227,7 +1051,6 @@ export class CodexUninstaller {
           throw new Error('Unable to read Codex auth configuration')
 
         const authKeys = new Set([...cleanup.authKeys, ...cleanup.providerIds])
-        const legacyAuthKeys = new Set(cleanup.legacyAuthKeys)
         const credentialHashes = new Set(cleanup.credentialHashes)
         const removedCredentialHashes = new Set<string>()
         let authModified = false
@@ -1236,8 +1059,7 @@ export class CodexUninstaller {
           if (!Object.prototype.hasOwnProperty.call(auth, key))
             continue
           const value = auth[key]
-          if (!legacyAuthKeys.has(key)
-            && (typeof value !== 'string' || !credentialHashes.has(hashConfigValue(value)))) {
+          if (typeof value !== 'string' || !credentialHashes.has(hashConfigValue(value))) {
             continue
           }
           delete auth[key]
@@ -1301,6 +1123,8 @@ export class CodexUninstaller {
           && !isLegacyZcfResourceContent(skillContent, LEGACY_CODEX_SKILL_FINGERPRINTS[skillName] || []))) {
           continue
         }
+        if (hasClaudeSkillLink(skillName))
+          continue
 
         const entries = readdirSync(skillPath)
         if (entries.some(entry => entry !== 'SKILL.md'))

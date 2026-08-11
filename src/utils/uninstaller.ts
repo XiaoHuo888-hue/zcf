@@ -22,6 +22,7 @@ import {
   ZCF_API_ENV_KEYS,
 } from './config-ownership'
 import { readJsonConfig, writeJsonConfig } from './json-config'
+// Usage: Parse shared TOML configuration while preserving unrelated sections.
 import { parseToml } from './toml-edit'
 import { moveToTrash } from './trash'
 // Usage: Preserve user content while identifying ZCF-owned uninstall artifacts.
@@ -952,13 +953,13 @@ export class ZcfUninstaller {
           : [],
       )
       const env = asRecord(settings.env)
-      const hasCompleteTemplateEnv = env !== null
-        && Object.entries(ZCF_TEMPLATE_ENV_VALUES).every(([key, value]) => env[key] === value)
       if (env) {
         for (const key of Object.keys(env)) {
-          const isTemplateValue = hasCompleteTemplateEnv
-            && Object.prototype.hasOwnProperty.call(ZCF_TEMPLATE_ENV_VALUES, key)
+          const isTemplateValue = Object.prototype.hasOwnProperty.call(ZCF_TEMPLATE_ENV_VALUES, key)
+            && typeof env[key] === 'string'
             && env[key] === ZCF_TEMPLATE_ENV_VALUES[key]
+            && zcfManagedSettingsFields.has(`env.${key}`)
+            && zcfManagedSettingsHashes?.[`env.${key}`] === hashConfigValue(env[key])
           const isMarkedApiValue = hasZcfApiMarker
             && ZCF_API_ENV_KEYS.has(key)
             && typeof env[key] === 'string'

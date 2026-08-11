@@ -4,7 +4,7 @@ import { dirname, join } from 'pathe'
 import { exec } from 'tinyexec'
 import { CLAUDE_DIR, SETTINGS_FILE } from '../constants.js'
 // Usage: Track ownership of generated permissions and settings fields.
-import { markZcfPermissionEntries, markZcfSettingsField } from './claude-config.js'
+import { markZcfPermissionEntries, markZcfSettingsField, markZcfTemplateEnvValues } from './claude-config.js'
 import { ensureDir } from './fs-operations.js'
 import { mergeAndCleanPermissions } from './permission-cleaner.js'
 import { getPlatform } from './platform.js'
@@ -43,6 +43,7 @@ function saveSettings(settings: any): void {
 export async function importRecommendedEnv(): Promise<void> {
   const templateSettings = getTemplateSettings()
   const currentSettings = loadCurrentSettings()
+  const existingEnv = currentSettings.env
 
   // Merge env variables
   currentSettings.env = {
@@ -51,6 +52,7 @@ export async function importRecommendedEnv(): Promise<void> {
   }
 
   saveSettings(currentSettings)
+  markZcfTemplateEnvValues(templateSettings.env, existingEnv)
 }
 
 // Import recommended permissions
