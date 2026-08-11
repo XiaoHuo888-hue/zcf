@@ -231,6 +231,26 @@ ZCF style content.
       )
       expect(result.removedConfigs).toContain('uninstall:zcfLanguageDirectiveRemoved')
     })
+
+    it('recognizes ZCF output styles with CRLF line endings', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.claude/output-styles/engineer-professional.md')
+      mockReadFileSync.mockReturnValue(`---\r
+name: engineer-professional\r
+description: ZCF style\r
+---\r
+\r
+# Engineer Professional Output Style\r
+\r
+## Style Overview\r
+\r
+ZCF style content.\r
+`)
+
+      const result = await new ZcfUninstaller().removeZcfOutputStyles()
+
+      expect(result.success).toBe(true)
+      expect(mockMoveToTrash).toHaveBeenCalledWith('/home/user/.claude/output-styles/engineer-professional.md')
+    })
   })
 
   describe('codex', () => {

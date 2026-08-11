@@ -218,6 +218,8 @@ describe('runCodexUninstall - Enhanced Version', () => {
       expect(mockConsoleLog).toHaveBeenCalledWith('⚠️ Permission denied for backup')
       expect(mockConsoleLog).toHaveBeenCalledWith('❌ Failed to uninstall package')
       expect(mockConsoleLog).toHaveBeenCalledWith('❌ Network error')
+      expect(mockConsoleLog).toHaveBeenCalledWith('mocked_codex:uninstallFailed')
+      expect(mockConsoleLog).not.toHaveBeenCalledWith('mocked_codex:uninstallSuccess')
     })
   })
 

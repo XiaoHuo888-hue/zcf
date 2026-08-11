@@ -18,18 +18,21 @@ export function readTextFile(filePath: string): string | null {
   try {
     return readFileSync(filePath, 'utf8')
   }
-  catch {
-    return null
+  catch (error: unknown) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')
+      return null
+    throw error
   }
 }
 
 export function hasFrontmatterValue(content: string, key: string, value: string): boolean {
-  if (!content.startsWith('---\n'))
+  const normalizedContent = content.replace(/\r\n?/g, '\n')
+  if (!normalizedContent.startsWith('---\n'))
     return false
-  const frontmatterEnd = content.indexOf('\n---', 4)
+  const frontmatterEnd = normalizedContent.indexOf('\n---', 4)
   if (frontmatterEnd < 0)
     return false
-  const frontmatter = content.slice(4, frontmatterEnd)
+  const frontmatter = normalizedContent.slice(4, frontmatterEnd)
 
   return new RegExp(`^[ \t]*${escapeRegExp(key)}:[ \t]*['"]?${escapeRegExp(value)}['"]?[ \t]*$`, 'im').test(frontmatter)
 }

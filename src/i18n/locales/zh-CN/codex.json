@@ -46,6 +46,7 @@
   "zcfOnlyUninstallPrompt": "确定删除 ZCF 管理的 Codex 配置并保留 Codex 和用户设置吗？",
   "uninstallCancelled": "⚠️ 已取消 Codex 卸载",
   "uninstallSuccess": "✔ 已删除 Codex 配置",
+  "uninstallFailed": "❌ Codex 配置删除失败",
   "configNotFound": "配置文件不存在",
   "authNotFound": "认证文件不存在",
   "systemPromptNotFound": "系统提示文件不存在",

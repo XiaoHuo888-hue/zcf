@@ -1915,7 +1915,7 @@ export async function runCodexUninstall(options: CodexUninstallOptions = {}): Pr
 
     const result = await uninstaller.completeUninstall()
     displayUninstallResults([result])
-    console.log(ansis.green(i18n.t('codex:uninstallSuccess')))
+    displayUninstallStatus([result])
   }
 
   const executeZcfOnly = async (): Promise<void> => {
@@ -1931,7 +1931,7 @@ export async function runCodexUninstall(options: CodexUninstallOptions = {}): Pr
 
     const result = await uninstaller.uninstallZcfConfig()
     displayUninstallResults([result])
-    console.log(ansis.green(i18n.t('codex:uninstallSuccess')))
+    displayUninstallStatus([result])
   }
 
   const executeCustom = async (items: CodexUninstallItem[]): Promise<void> => {
@@ -1942,7 +1942,7 @@ export async function runCodexUninstall(options: CodexUninstallOptions = {}): Pr
 
     const results = await uninstaller.customUninstall(items)
     displayUninstallResults(results)
-    console.log(ansis.green(i18n.t('codex:uninstallSuccess')))
+    displayUninstallStatus(results)
   }
 
   if (options.mode && options.mode !== 'interactive') {
@@ -2033,6 +2033,13 @@ function displayUninstallResults(results: CodexUninstallResult[]): void {
       console.log(ansis.red(`❌ ${error}`))
     }
   }
+}
+
+function displayUninstallStatus(results: CodexUninstallResult[]): void {
+  if (results.length > 0 && results.every(result => result.success))
+    console.log(ansis.green(i18n.t('codex:uninstallSuccess')))
+  else
+    console.log(ansis.red(i18n.t('codex:uninstallFailed')))
 }
 
 /**

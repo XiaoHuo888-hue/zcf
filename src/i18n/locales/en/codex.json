@@ -46,6 +46,7 @@
   "zcfOnlyUninstallPrompt": "Remove ZCF-managed Codex configuration while keeping Codex and user settings?",
   "uninstallCancelled": "⚠️ Codex uninstall cancelled",
   "uninstallSuccess": "✔ Codex configuration removed",
+  "uninstallFailed": "❌ Codex configuration removal failed",
   "configNotFound": "Configuration file not found",
   "authNotFound": "Authentication file not found",
   "systemPromptNotFound": "System prompt file not found",
