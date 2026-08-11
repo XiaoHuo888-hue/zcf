@@ -121,6 +121,33 @@ export function updateCodexApiFields(fields: {
   writeFile(CODEX_CONFIG_FILE, content)
 }
 
+const ZCF_PROVIDER_MARKER_PREFIX = '# ZCF managed provider:'
+
+function getProviderSectionBounds(content: string, providerId: string): { start: number, end: number } | null {
+  const lines = content.split('\n')
+  const headerPattern = new RegExp(`^\\[model_providers\\.${escapeRegex(providerId)}\\]\\s*$`, 'i')
+  const start = lines.findIndex(line => headerPattern.test(line.trim()))
+  if (start < 0)
+    return null
+
+  const nextSection = lines.findIndex((line, index) => index > start && /^\s*\[/.test(line))
+  return { start, end: nextSection >= 0 ? nextSection : lines.length }
+}
+
+function ensureZcfProviderMarker(content: string, providerId: string): string {
+  const bounds = getProviderSectionBounds(content, providerId)
+  if (!bounds)
+    return content
+
+  const lines = content.split('\n')
+  const markerPattern = new RegExp(`^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}\\s*$`, 'i')
+  if (lines.slice(bounds.start, bounds.end).some(line => markerPattern.test(line.trim())))
+    return content
+
+  lines.splice(bounds.start + 1, 0, `${ZCF_PROVIDER_MARKER_PREFIX} ${providerId}`)
+  return lines.join('\n')
+}
+
 /**
  * Add or update a provider section in Codex config
  * Only modifies: model_providers.{providerId}
@@ -136,6 +163,10 @@ export function upsertCodexProvider(providerId: string, provider: CodexProvider)
   }
 
   let content = readFile(CODEX_CONFIG_FILE) || ''
+  const existingSection = getProviderSectionBounds(content, providerId)
+  const existingLines = existingSection ? content.split('\n').slice(existingSection.start, existingSection.end) : []
+  const markerPattern = new RegExp(`^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}\\s*$`, 'i')
+  const hasZcfMarker = existingLines.some(line => markerPattern.test(line.trim()))
   const basePath = `model_providers.${providerId}`
 
   // Update each field individually to preserve formatting
@@ -148,6 +179,12 @@ export function upsertCodexProvider(providerId: string, provider: CodexProvider)
   if (provider.model) {
     content = editToml(content, `${basePath}.model`, provider.model)
   }
+
+  // New provider sections need an ownership marker so ZCF-only uninstall can
+  // remove arbitrary provider IDs without mistaking existing user sections
+  // for ZCF-managed configuration.
+  if (!existingSection || hasZcfMarker)
+    content = ensureZcfProviderMarker(content, providerId)
 
   writeFile(CODEX_CONFIG_FILE, content)
 }

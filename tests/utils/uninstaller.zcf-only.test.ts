@@ -164,6 +164,21 @@ ZCF style content.
       expect(mcpResult.success).toBe(true)
       expect(mockWriteJsonConfig).not.toHaveBeenCalled()
     })
+
+    it('strips the ZCF language directive while preserving appended user content', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.claude/CLAUDE.md')
+      mockReadFileSync.mockReturnValue('Always respond in English\n\n# User instructions\nKeep this content.\n')
+
+      const result = await new ZcfUninstaller().removeZcfClaudeMd()
+
+      expect(result.success).toBe(true)
+      expect(mockMoveToTrash).not.toHaveBeenCalled()
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.claude/CLAUDE.md',
+        '# User instructions\nKeep this content.\n',
+      )
+      expect(result.removedConfigs).toContain('uninstall:zcfLanguageDirectiveRemoved')
+    })
   })
 
   describe('codex', () => {
@@ -219,6 +234,84 @@ command = "custom"
       ]))
     })
 
+    it('preserves user MCP sections appended after the ZCF marker', async () => {
+      const configContent = `# --- MCP servers added by ZCF ---
+[mcp_servers.context7]
+command = "npx"
+
+[mcp_servers.personal]
+command = "my-mcp"
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml'))
+      mockReadFileSync.mockReturnValue(configContent)
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.stringContaining('[mcp_servers.personal]\ncommand = "my-mcp"'),
+      )
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.not.stringContaining('[mcp_servers.context7]'),
+      )
+    })
+
+    it('recognizes the Codex-specific Serena context while cleaning ZCF MCP config', async () => {
+      const configContent = `[mcp_servers.serena]
+command = "uvx"
+args = ["--from", "git+https://github.com/oraios/serena", "serena", "start-mcp-server", "--context", "codex", "--enable-web-dashboard", "false"]
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml'))
+      mockReadFileSync.mockReturnValue(configContent)
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.not.stringContaining('[mcp_servers.serena]'),
+      )
+    })
+
+    it('removes arbitrary providers carrying a ZCF ownership marker', async () => {
+      const configContent = `model = "gpt-5.2"
+model_provider = "custom-provider"
+
+[model_providers.custom-provider]
+# ZCF managed provider: custom-provider
+name = "Custom Provider"
+temp_env_key = "CUSTOM_PROVIDER_API_KEY"
+
+[model_providers.personal-provider]
+name = "Personal Provider"
+temp_env_key = "PERSONAL_API_KEY"
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml') || filePath.endsWith('/auth.json'))
+      mockReadFileSync.mockReturnValue(configContent)
+      mockReadJsonConfig.mockReturnValue({
+        CUSTOM_PROVIDER_API_KEY: 'zcf-secret',
+        OPENAI_API_KEY: 'zcf-secret',
+        PERSONAL_API_KEY: 'personal-secret',
+      })
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.not.stringContaining('[model_providers.custom-provider]'),
+      )
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.stringContaining('[model_providers.personal-provider]'),
+      )
+      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.codex/auth.json', {
+        PERSONAL_API_KEY: 'personal-secret',
+      })
+    })
+
     it('preserves unmarked providers and unrelated OPENAI_API_KEY credentials', async () => {
       const configContent = `model = "gpt-5.2"
 model_provider = "personal-provider"
@@ -257,8 +350,8 @@ temp_env_key = "PERSONAL_API_KEY"
       })
 
       const uninstaller = new CodexUninstaller()
-      const promptResult = await uninstaller.removeSystemPrompt()
-      const workflowResult = await uninstaller.removeWorkflow()
+      const promptResult = await uninstaller.removeZcfSystemPrompt()
+      const workflowResult = await uninstaller.removeZcfWorkflow()
 
       expect(promptResult.success).toBe(true)
       expect(promptResult.removed).toEqual([])
@@ -279,14 +372,14 @@ temp_env_key = "PERSONAL_API_KEY"
         errors: [],
         warnings: [],
       })
-      vi.spyOn(uninstaller, 'removeSystemPrompt').mockResolvedValue({
+      vi.spyOn(uninstaller, 'removeZcfSystemPrompt').mockResolvedValue({
         success: true,
         removed: [],
         removedConfigs: [],
         errors: [],
         warnings: [],
       })
-      vi.spyOn(uninstaller, 'removeWorkflow').mockResolvedValue({
+      vi.spyOn(uninstaller, 'removeZcfWorkflow').mockResolvedValue({
         success: true,
         removed: [],
         removedConfigs: [],

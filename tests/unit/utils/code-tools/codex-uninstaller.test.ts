@@ -132,10 +132,21 @@ describe('codexUninstaller', () => {
   })
 
   describe('removeSystemPrompt', () => {
-    it('should preserve an unreadable user system prompt file', async () => {
+    it('should remove the complete system prompt for custom uninstall', async () => {
       mockPathExists.mockImplementation(async (filePath: string) => filePath === CODEX_AGENTS_FILE)
 
       const result = await uninstaller.removeSystemPrompt()
+
+      expect(mockPathExists).toHaveBeenCalledWith(CODEX_AGENTS_FILE)
+      expect(mockMoveToTrash).toHaveBeenCalledWith(CODEX_AGENTS_FILE)
+      expect(result.success).toBe(true)
+      expect(result.removed).toEqual(['AGENTS.md'])
+    })
+
+    it('should preserve an unreadable user system prompt in ZCF-only mode', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath === CODEX_AGENTS_FILE)
+
+      const result = await uninstaller.removeZcfSystemPrompt()
 
       expect(mockPathExists).toHaveBeenCalledWith(CODEX_AGENTS_FILE)
       expect(mockMoveToTrash).not.toHaveBeenCalled()
@@ -145,10 +156,21 @@ describe('codexUninstaller', () => {
   })
 
   describe('removeWorkflow', () => {
-    it('should preserve the workflow directory when its contents are not inspected', async () => {
+    it('should remove the complete workflow directory for custom uninstall', async () => {
       mockPathExists.mockImplementation(async (filePath: string) => filePath === CODEX_PROMPTS_DIR)
 
       const result = await uninstaller.removeWorkflow()
+
+      expect(mockPathExists).toHaveBeenCalledWith(CODEX_PROMPTS_DIR)
+      expect(mockMoveToTrash).toHaveBeenCalledWith(CODEX_PROMPTS_DIR)
+      expect(result.success).toBe(true)
+      expect(result.removed).toEqual(['prompts/'])
+    })
+
+    it('should preserve the workflow directory when its contents are not inspected in ZCF-only mode', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath === CODEX_PROMPTS_DIR)
+
+      const result = await uninstaller.removeZcfWorkflow()
 
       expect(mockPathExists).toHaveBeenCalledWith(CODEX_PROMPTS_DIR)
       expect(mockMoveToTrash).not.toHaveBeenCalled()

@@ -1,5 +1,5 @@
 import type { SupportedLang } from '../constants'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { pathExists } from 'fs-extra'
 import { join } from 'pathe'
@@ -226,6 +226,14 @@ function isZcfLegacyAgent(filePath: string, content: string): boolean {
 
 function isZcfLanguageOnlyClaudeMd(content: string): boolean {
   return /^Always respond in [^\r\n]+$/i.test(content.trim())
+}
+
+function stripZcfLanguageDirective(content: string): string | null {
+  const directive = content.match(/^Always respond in [^\r\n]+(?:\r?\n|\r)/i)
+  if (!directive)
+    return null
+
+  return content.slice(directive[0].length).replace(/^(?:\r?\n|\r)/, '')
 }
 
 function getZcfTrashWarning(resource: string, error: string): string {
@@ -926,13 +934,20 @@ export class ZcfUninstaller {
         return result
       }
 
-      const content = String(readFileSync(claudeMdPath, 'utf8')).trim()
+      const content = String(readFileSync(claudeMdPath, 'utf8'))
       if (isZcfLanguageOnlyClaudeMd(content)) {
         const trashResult = await moveToTrash(claudeMdPath)
         if (!trashResult[0]?.success)
           result.warnings.push(getZcfTrashWarning('CLAUDE.md', trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError')))
         else
           result.removed.push('CLAUDE.md')
+      }
+      else {
+        const cleanedContent = stripZcfLanguageDirective(content)
+        if (cleanedContent !== null) {
+          writeFileSync(claudeMdPath, cleanedContent)
+          result.removedConfigs.push(i18n.t('uninstall:zcfLanguageDirectiveRemoved'))
+        }
       }
       result.success = true
     }

@@ -76,6 +76,15 @@ const ZCF_LEGACY_PROMPT_FILES = [
 
 const ZCF_PROVIDER_HEADER = /^#\s*---\s*model provider added by ZCF\s*---\s*$/i
 const ZCF_MCP_HEADER = /^#\s*---\s*MCP servers added by ZCF\s*---\s*$/i
+const ZCF_PROVIDER_MARKER_PREFIX = '# ZCF managed provider:'
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function isZcfProviderMarker(line: string, providerId: string): boolean {
+  return new RegExp(`^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}\\s*$`, 'i').test(line.trim())
+}
 
 function createEmptyCodexUninstallResult(): CodexUninstallResult {
   return {
@@ -144,7 +153,14 @@ function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
       return false
   }
 
-  return (service.config.args || []).every(arg => content.includes(String(arg).toLowerCase()))
+  const expectedArgs = (service.config.args || []).map(arg => String(arg))
+  if (serverId === 'serena') {
+    const contextIndex = expectedArgs.indexOf('--context')
+    if (contextIndex >= 0 && contextIndex + 1 < expectedArgs.length)
+      expectedArgs[contextIndex + 1] = 'codex'
+  }
+
+  return expectedArgs.every(arg => content.includes(arg.toLowerCase()))
 }
 
 function isZcfOutputStyleContent(styleName: string, content: string): boolean {
@@ -214,6 +230,18 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       .map(section => section.slice('model_providers.'.length).toLowerCase())
       .filter(providerId => ZCF_PROVIDER_IDS.has(providerId)),
   )
+  const markedProviderIds = new Set(
+    [...sections.entries()]
+      .filter(([section, body]) => {
+        if (!section.startsWith('model_providers.'))
+          return false
+        const providerId = section.slice('model_providers.'.length)
+        return body.some(line => isZcfProviderMarker(line, providerId))
+      })
+      .map(([section]) => section.slice('model_providers.'.length).toLowerCase()),
+  )
+  for (const providerId of markedProviderIds)
+    knownProviderIds.add(providerId)
   const knownMcpSections = new Set(
     [...sections.entries()]
       .filter(([section, body]) => section.startsWith('mcp_servers.') && isKnownZcfMcpSection(section, body))
@@ -262,10 +290,14 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       const isProviderSection = currentSection.startsWith('model_providers.')
       const isMcpSection = currentSection.startsWith('mcp_servers.')
       const providerId = isProviderSection ? currentSection.slice('model_providers.'.length) : ''
+      const mcpServerId = isMcpSection ? currentSection.slice('mcp_servers.'.length).toLowerCase() : ''
+
+      if ((activeMarker === 'api' && !isProviderSection) || (activeMarker === 'mcp' && !isMcpSection))
+        activeMarker = null
 
       const removeProvider = (activeMarker === 'api' && isProviderSection)
-        || (!hasProviderMarker && isProviderSection && ZCF_PROVIDER_IDS.has(providerId.toLowerCase()))
-      const removeMcp = (activeMarker === 'mcp' && isMcpSection)
+        || (!hasProviderMarker && isProviderSection && knownProviderIds.has(providerId.toLowerCase()))
+      const removeMcp = (activeMarker === 'mcp' && isMcpSection && ZCF_MCP_SERVER_IDS.has(mcpServerId))
         || (!hasMcpMarker && isMcpSection && knownMcpSections.has(currentSection))
 
       if (removeProvider) {
@@ -297,7 +329,7 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       const modelProviderMatch = trimmed.match(/^#?\s*model_provider\s*=\s*["']([^"']+)["']/)
       if (modelProviderMatch) {
         const providerId = modelProviderMatch[1]
-        if (hasProviderMarker || ZCF_PROVIDER_IDS.has(providerId.toLowerCase())) {
+        if (hasProviderMarker || knownProviderIds.has(providerId.toLowerCase())) {
           providerIds.push(providerId)
           removedApiConfig = true
           continue
@@ -404,11 +436,43 @@ export class CodexUninstaller {
   }
 
   /**
+   * Remove the complete system prompt selected by custom uninstall.
+   */
+  async removeSystemPrompt(): Promise<CodexUninstallResult> {
+    const result = createEmptyCodexUninstallResult()
+
+    try {
+      if (await pathExists(CODEX_AGENTS_FILE)) {
+        const trashResult = await moveToTrash(CODEX_AGENTS_FILE)
+        if (!trashResult[0]?.success) {
+          result.warnings.push(i18n.t('codex:resourceTrashFailed', {
+            resource: 'AGENTS.md',
+            error: trashResult[0]?.error || i18n.t('codex:unknownTrashError'),
+          }))
+        }
+        else {
+          result.removed.push('AGENTS.md')
+        }
+        result.success = true
+      }
+      else {
+        result.warnings.push(i18n.t('codex:systemPromptNotFound'))
+        result.success = true
+      }
+    }
+    catch (error: any) {
+      result.errors.push(i18n.t('codex:systemPromptRemovalFailed', { error: error.message }))
+    }
+
+    return result
+  }
+
+  /**
    * Remove only the ZCF system prompt from AGENTS.md.
    * User-authored AGENTS.md files are kept; an appended language directive is
    * removed in place so the rest of the file remains intact.
    */
-  async removeSystemPrompt(): Promise<CodexUninstallResult> {
+  async removeZcfSystemPrompt(): Promise<CodexUninstallResult> {
     const result = createEmptyCodexUninstallResult()
 
     try {
@@ -454,9 +518,41 @@ export class CodexUninstaller {
   }
 
   /**
-   * Remove legacy ZCF prompt files while preserving user prompts in prompts/.
+   * Remove the complete workflow directory selected by custom uninstall.
    */
   async removeWorkflow(): Promise<CodexUninstallResult> {
+    const result = createEmptyCodexUninstallResult()
+
+    try {
+      if (await pathExists(CODEX_PROMPTS_DIR)) {
+        const trashResult = await moveToTrash(CODEX_PROMPTS_DIR)
+        if (!trashResult[0]?.success) {
+          result.warnings.push(i18n.t('codex:resourceTrashFailed', {
+            resource: 'prompts/',
+            error: trashResult[0]?.error || i18n.t('codex:unknownTrashError'),
+          }))
+        }
+        else {
+          result.removed.push('prompts/')
+        }
+        result.success = true
+      }
+      else {
+        result.warnings.push(i18n.t('codex:workflowNotFound'))
+        result.success = true
+      }
+    }
+    catch (error: any) {
+      result.errors.push(i18n.t('codex:workflowRemovalFailed', { error: error.message }))
+    }
+
+    return result
+  }
+
+  /**
+   * Remove legacy ZCF prompt files while preserving user prompts in prompts/.
+   */
+  async removeZcfWorkflow(): Promise<CodexUninstallResult> {
     const result = createEmptyCodexUninstallResult()
 
     try {
@@ -832,8 +928,8 @@ export class CodexUninstaller {
   async uninstallZcfConfig(): Promise<CodexUninstallResult> {
     const results = await Promise.all([
       this.removeZcfManagedConfig(),
-      this.removeSystemPrompt(),
-      this.removeWorkflow(),
+      this.removeZcfSystemPrompt(),
+      this.removeZcfWorkflow(),
       this.removeZcfGlobalSkills(),
       this.removeZcfGlobalConfig(),
     ])

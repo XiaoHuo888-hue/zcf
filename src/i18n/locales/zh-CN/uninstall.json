@@ -65,6 +65,7 @@
   "zcfClaudeConfigRemovalFailed": "移除 ZCF Claude 配置失败：{{error}}",
   "zcfClaudeMarkerRemovalFailed": "移除 ZCF Claude 标记失败：{{error}}",
   "zcfClaudeMdRemovalFailed": "移除 ZCF CLAUDE.md 失败：{{error}}",
+  "zcfLanguageDirectiveRemoved": "ZCF 语言指令",
   "zcfOutputStylesRemovalFailed": "移除 ZCF 输出风格失败：{{error}}",
   "zcfWorkflowRemovalFailed": "移除 ZCF 工作流文件失败：{{error}}",
   "zcfSkillsRemovalFailed": "移除 ZCF 全局 skills 失败：{{error}}",

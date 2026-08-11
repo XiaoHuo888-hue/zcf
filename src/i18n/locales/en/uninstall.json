@@ -65,6 +65,7 @@
   "zcfClaudeConfigRemovalFailed": "Failed to remove ZCF Claude configuration: {{error}}",
   "zcfClaudeMarkerRemovalFailed": "Failed to remove ZCF Claude marker: {{error}}",
   "zcfClaudeMdRemovalFailed": "Failed to remove ZCF CLAUDE.md: {{error}}",
+  "zcfLanguageDirectiveRemoved": "ZCF language directive",
   "zcfOutputStylesRemovalFailed": "Failed to remove ZCF output styles: {{error}}",
   "zcfWorkflowRemovalFailed": "Failed to remove ZCF workflow artifacts: {{error}}",
   "zcfSkillsRemovalFailed": "Failed to remove ZCF global skills: {{error}}",
