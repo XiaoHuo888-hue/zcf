@@ -6,6 +6,7 @@ import inquirer from 'inquirer'
 import { dirname, join } from 'pathe'
 import { CLAUDE_DIR, SETTINGS_FILE } from '../constants'
 import { ensureI18nInitialized, i18n } from '../i18n'
+import { markZcfSettingsField } from './claude-config'
 import { isZcfResourceContent, markZcfResourceContent } from './config-ownership'
 import { copyFile, ensureDir, exists, readFile, removeFile, writeFile } from './fs-operations'
 import { readJsonConfig, writeJsonConfig } from './json-config'
@@ -110,6 +111,7 @@ export function setGlobalDefaultOutputStyle(styleId: string): void {
   }
 
   writeJsonConfig(SETTINGS_FILE, updatedSettings)
+  markZcfSettingsField('outputStyle', styleId)
 }
 
 export function clearGlobalOutputStyle(): void {

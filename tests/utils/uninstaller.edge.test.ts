@@ -62,6 +62,8 @@ vi.mocked(await import('node:os')).homedir = mockOs.homedir
 vi.mocked(await import('pathe')).join = vi.fn().mockImplementation((...parts) => parts.join('/'))
 vi.mocked(await import('../../src/i18n')).i18n = mockI18n.i18n
 vi.mocked(await import('../../src/utils/trash')).moveToTrash = mockTrash.moveToTrash
+const mockReadFileSync = vi.mocked((await import('node:fs')).readFileSync)
+const mockWriteFileSync = vi.mocked((await import('node:fs')).writeFileSync)
 const installerModule = await import('../../src/utils/installer')
 const mockUninstallCodeTool = vi.mocked(installerModule.uninstallCodeTool)
 
@@ -88,6 +90,8 @@ describe('zcfUninstaller - Edge Cases', () => {
     mockJsonConfig.writeJsonConfig.mockReturnValue(undefined)
     mockExec.exec.mockResolvedValue({ stdout: '', stderr: '' })
     mockUninstallCodeTool.mockReset()
+    mockReadFileSync.mockReturnValue('')
+    mockWriteFileSync.mockImplementation(() => {})
   })
 
   describe('constructor edge cases', () => {
@@ -400,12 +404,15 @@ describe('zcfUninstaller - Edge Cases', () => {
   describe('removeZcfConfig edge cases', () => {
     it('should handle zcf config file access issues', async () => {
       mockFsExtra.pathExists.mockResolvedValue(true)
-      mockTrash.moveToTrash.mockResolvedValue([{ success: false, error: 'File is locked' }])
+      mockReadFileSync.mockReturnValue('[claudeCode]\nenabled = true\n')
+      mockWriteFileSync.mockImplementation(() => {
+        throw new Error('File is locked')
+      })
 
       const result = await uninstaller.removeZcfConfig()
 
       expect(result.success).toBe(false)
-      expect(result.warnings[0]).toContain('zcfResourceTrashFailed')
+      expect(result.errors[0]).toContain('zcfConfigRemovalFailed')
     })
   })
 

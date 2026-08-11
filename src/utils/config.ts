@@ -15,7 +15,7 @@ import {
   markZcfSettingsField,
   setPrimaryApiKey,
 } from './claude-config'
-import { hashConfigValue, markZcfLanguageDirective } from './config-ownership'
+import { markZcfLanguageDirective } from './config-ownership'
 import { clearModelEnv, MODEL_ENV_KEYS } from './config.model-keys'
 import {
   copyDir,
@@ -27,10 +27,6 @@ import {
 import { readJsonConfig, writeJsonConfig } from './json-config'
 import { deepMerge } from './object-utils'
 import { mergeAndCleanPermissions } from './permission-cleaner'
-
-function markSettingsValue(value: unknown): string {
-  return hashConfigValue(JSON.stringify(value) ?? '')
-}
 
 export type { ApiConfig } from '../types/config'
 
@@ -480,16 +476,6 @@ export function switchToOfficialLogin(): boolean {
       if (vscConfig.primaryApiKey === 'zcf') {
         const managedSettingsFields = new Set(vscConfig.zcfManagedSettingsFields || [])
         const managedSettingsHashes = { ...(vscConfig.zcfManagedSettingsHashes || {}) }
-        if (settings.includeCoAuthoredBy === false)
-          managedSettingsFields.add('includeCoAuthoredBy')
-        if (settings.includeCoAuthoredBy === false)
-          managedSettingsHashes.includeCoAuthoredBy = markSettingsValue(settings.includeCoAuthoredBy)
-
-        const hooks = settings.hooks
-        if (hooks && typeof hooks === 'object' && !Array.isArray(hooks) && Object.keys(hooks).length === 0)
-          managedSettingsFields.add('hooks')
-        if (hooks && typeof hooks === 'object' && !Array.isArray(hooks) && Object.keys(hooks).length === 0)
-          managedSettingsHashes.hooks = markSettingsValue(hooks)
 
         if (managedSettingsFields.size > 0)
           vscConfig.zcfManagedSettingsFields = [...managedSettingsFields]

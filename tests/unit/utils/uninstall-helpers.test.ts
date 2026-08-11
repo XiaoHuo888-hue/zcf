@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { formatHomePath, readTextFile } from '../../../src/utils/uninstall-helpers'
+import { formatHomePath, readTextFile, removeTomlSections } from '../../../src/utils/uninstall-helpers'
 
 vi.mock('node:fs', () => ({
   readFileSync: vi.fn(),
@@ -44,6 +44,33 @@ describe('uninstall helpers', () => {
         throw error
       })
       expect(() => readTextFile('/tmp/forbidden')).toThrow(error)
+    })
+  })
+
+  describe('removeTomlSections', () => {
+    it('removes the requested section and nested tables while preserving others', () => {
+      const content = [
+        '[general]',
+        'value = "keep"',
+        '',
+        '[claudeCode]',
+        'enabled = true',
+        '',
+        '[claudeCode.profiles.default]',
+        'apiKey = "secret"',
+        '',
+        '[codex]',
+        'enabled = true',
+        '',
+      ].join('\n')
+
+      expect(removeTomlSections(content, ['claudeCode'])).toBe(
+        '[general]\nvalue = "keep"\n\n[codex]\nenabled = true\n',
+      )
+    })
+
+    it('returns null when no requested section exists', () => {
+      expect(removeTomlSections('[general]\nvalue = "keep"\n', ['claudeCode'])).toBeNull()
     })
   })
 })

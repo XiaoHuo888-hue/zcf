@@ -64,6 +64,7 @@
   "zcfUnknownTrashError": "unknown trash error",
   "zcfResourceTrashFailed": "Failed to move ZCF resource {{resource}} to trash: {{error}}",
   "zcfConfigRemovalFailed": "Failed to remove ZCF config: {{error}}",
+  "zcfClaudeConfigRemoved": "Claude Code section from shared ZCF config",
   "zcfSettingsRemovalFailed": "Failed to remove ZCF settings: {{error}}",
   "zcfClaudeConfigRemovalFailed": "Failed to remove ZCF Claude configuration: {{error}}",
   "zcfClaudeMarkerRemovalFailed": "Failed to remove ZCF Claude marker: {{error}}",

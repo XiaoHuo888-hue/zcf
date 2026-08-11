@@ -653,6 +653,25 @@ describe('claude-config', () => {
       })
     })
 
+    it('should replace stale managed environment fingerprints when rotating credentials', () => {
+      mockJsonConfig.readJsonConfig.mockReturnValue({
+        primaryApiKey: 'zcf',
+        zcfManagedEnvHashes: {
+          ANTHROPIC_API_KEY: hashConfigValue('old-key'),
+          ANTHROPIC_BASE_URL: hashConfigValue('old-url'),
+        },
+      })
+
+      setPrimaryApiKey({ ANTHROPIC_API_KEY: 'new-key' })
+
+      expect(mockJsonConfig.writeJsonConfig).toHaveBeenCalledWith('/test/.claude/config.json', {
+        primaryApiKey: 'zcf',
+        zcfManagedEnvHashes: {
+          ANTHROPIC_API_KEY: hashConfigValue('new-key'),
+        },
+      })
+    })
+
     it('should handle errors gracefully without throwing', () => {
       mockJsonConfig.readJsonConfig.mockImplementation(() => {
         throw new Error('Read failed')

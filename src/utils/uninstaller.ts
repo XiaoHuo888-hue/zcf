@@ -33,6 +33,7 @@ import {
   isZcfOutputStyleContent,
   isZcfSkillContent,
   readTextFile,
+  removeTomlSections,
 } from './uninstall-helpers'
 
 export type UninstallItem
@@ -80,6 +81,23 @@ const ZCF_OUTPUT_STYLE_NAMES = [
   'nekomata-engineer',
   'ojousama-engineer',
   'rem-engineer',
+] as const
+
+const LEGACY_ZCF_LANGUAGE_DIRECTIVES = new Set([
+  'Always respond in English',
+  'Always respond in Chinese-simplified',
+])
+
+const LEGACY_CLAUDE_CONFIG_KEYS = [
+  'version',
+  'preferredLang',
+  'templateLang',
+  'aiOutputLang',
+  'outputStyles',
+  'defaultOutputStyle',
+  'codeToolType',
+  'lastUpdated',
+  'claudeCode',
 ] as const
 
 // Hashes of the markerless output styles shipped before ownership markers
@@ -280,11 +298,11 @@ function isZcfMcpServerConfig(serverId: string, server: unknown): boolean {
 }
 
 function stripLegacyZcfLanguageDirective(content: string): string | null {
-  const directive = content.match(/^Always respond in [^\r\n]+(?:\r?\n|\r)/i)
-  if (!directive)
+  const normalizedContent = content.replace(/\r\n?/g, '\n').trim()
+  if (!LEGACY_ZCF_LANGUAGE_DIRECTIVES.has(normalizedContent))
     return null
 
-  return content.slice(directive[0].length).replace(/^(?:\r?\n|\r)/, '')
+  return ''
 }
 
 function isZcfOutputStyleFileContent(styleName: string, content: string): boolean {
@@ -292,7 +310,15 @@ function isZcfOutputStyleFileContent(styleName: string, content: string): boolea
     || isLegacyZcfResourceContent(content, LEGACY_ZCF_OUTPUT_STYLE_FINGERPRINTS[styleName] || [])
 }
 
-function getLegacyZcfEnvHashes(): Record<string, string> {
+function addLegacyZcfEnvHash(hashes: Record<string, string[]>, key: string, value: string): void {
+  const valueHash = hashConfigValue(value)
+  const existingHashes = hashes[key] || []
+  if (!existingHashes.includes(valueHash))
+    existingHashes.push(valueHash)
+  hashes[key] = existingHashes
+}
+
+function getLegacyZcfEnvHashes(): Record<string, string[]> {
   try {
     const content = readFileSync(ZCF_CONFIG_FILE, 'utf8')
     const config = parseToml<Record<string, unknown>>(content)
@@ -301,7 +327,7 @@ function getLegacyZcfEnvHashes(): Record<string, string> {
     if (!profiles)
       return {}
 
-    const hashes: Record<string, string> = {}
+    const hashes: Record<string, string[]> = {}
     for (const profile of Object.values(profiles)) {
       const record = asRecord(profile)
       if (!record)
@@ -311,9 +337,9 @@ function getLegacyZcfEnvHashes(): Record<string, string> {
         ? 'ANTHROPIC_AUTH_TOKEN'
         : 'ANTHROPIC_API_KEY'
       if (typeof record.apiKey === 'string')
-        hashes[authKey] = hashConfigValue(record.apiKey)
+        addLegacyZcfEnvHash(hashes, authKey, record.apiKey)
       if (typeof record.baseUrl === 'string')
-        hashes.ANTHROPIC_BASE_URL = hashConfigValue(record.baseUrl)
+        addLegacyZcfEnvHash(hashes, 'ANTHROPIC_BASE_URL', record.baseUrl)
 
       const modelFields: Array<[string, string]> = [
         ['primaryModel', 'ANTHROPIC_MODEL'],
@@ -323,7 +349,7 @@ function getLegacyZcfEnvHashes(): Record<string, string> {
       ]
       for (const [profileField, envKey] of modelFields) {
         if (typeof record[profileField] === 'string')
-          hashes[envKey] = hashConfigValue(record[profileField] as string)
+          addLegacyZcfEnvHash(hashes, envKey, record[profileField] as string)
       }
     }
     return hashes
@@ -362,6 +388,18 @@ function isZcfLegacyAgent(filePath: string, content: string): boolean {
 
   return /^color:[ \t]*\S+/im.test(content)
     && /CLAUDE\.md|project planning|项目规划|UI\/UX|date command|当前时间|当前日期和时间/i.test(content)
+}
+
+function isLegacyClaudeOnlyJsonConfig(config: unknown): boolean {
+  const record = asRecord(config)
+  if (!record || record.codeToolType === 'codex')
+    return false
+
+  const codex = asRecord(record.codex)
+  if (codex?.enabled === true)
+    return false
+
+  return LEGACY_CLAUDE_CONFIG_KEYS.some(key => Object.prototype.hasOwnProperty.call(record, key))
 }
 
 function getZcfTrashWarning(resource: string, error: string): string {
@@ -855,27 +893,19 @@ export class ZcfUninstaller {
 
     try {
       const zcfConfigPath = ZCF_CONFIG_FILE
-      const relativeName = formatHomePath(zcfConfigPath, homedir())
-      let cleanupFailed = false
-
-      if (await pathExists(zcfConfigPath)) {
-        const trashResult = await moveToTrash(zcfConfigPath)
-        if (!trashResult[0]?.success) {
-          cleanupFailed = true
-          result.warnings.push(getZcfTrashWarning(
-            relativeName,
-            trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError'),
-          ))
-        }
-        else {
-          result.removed.push(relativeName)
-        }
-        result.success = !cleanupFailed
-      }
-      else {
+      if (!(await pathExists(zcfConfigPath))) {
         result.warnings.push(i18n.t('uninstall:zcfConfigNotFound'))
         result.success = true
+        return result
       }
+
+      const content = readTextFile(zcfConfigPath)
+      const cleanedContent = content === null ? null : removeTomlSections(content, ['claudeCode'])
+      if (cleanedContent !== null) {
+        writeFileSync(zcfConfigPath, cleanedContent)
+        result.removedConfigs.push(i18n.t('uninstall:zcfClaudeConfigRemoved'))
+      }
+      result.success = true
     }
     catch (error: unknown) {
       result.errors.push(i18n.t('uninstall:zcfConfigRemovalFailed', { error: getErrorMessage(error) }))
@@ -924,7 +954,6 @@ export class ZcfUninstaller {
       const env = asRecord(settings.env)
       const hasCompleteTemplateEnv = env !== null
         && Object.entries(ZCF_TEMPLATE_ENV_VALUES).every(([key, value]) => env[key] === value)
-
       if (env) {
         for (const key of Object.keys(env)) {
           const isTemplateValue = hasCompleteTemplateEnv
@@ -938,7 +967,7 @@ export class ZcfUninstaller {
             && zcfManagedEnvHashes === null
             && ZCF_API_ENV_KEYS.has(key)
             && typeof env[key] === 'string'
-            && legacyZcfEnvHashes?.[key] === hashConfigValue(env[key])
+            && legacyZcfEnvHashes?.[key]?.includes(hashConfigValue(env[key])) === true
           if (isTemplateValue || isMarkedApiValue || isLegacyMarkedApiValue) {
             delete env[key]
             result.removedConfigs.push(i18n.t('uninstall:zcfSettingsEnvRemoved', { key }))
@@ -952,10 +981,19 @@ export class ZcfUninstaller {
       }
 
       const outputStyle = typeof settings.outputStyle === 'string' ? settings.outputStyle : null
-      if (outputStyle && (ZCF_OUTPUT_STYLE_NAMES as readonly string[]).includes(outputStyle)) {
+      const outputStyleHash = typeof zcfManagedSettingsHashes?.outputStyle === 'string'
+        ? zcfManagedSettingsHashes.outputStyle
+        : null
+      const outputStyleOwnershipMatches = outputStyle !== null
+        && zcfManagedSettingsFields.has('outputStyle')
+        && (outputStyleHash === null || outputStyleHash === hashConfigValue(outputStyle))
+      if (outputStyle) {
         const stylePath = join(homedir(), '.claude', 'output-styles', `${outputStyle}.md`)
         const styleContent = await pathExists(stylePath) ? readTextFile(stylePath) : null
-        if (styleContent && isZcfOutputStyleFileContent(outputStyle, styleContent)) {
+        const isOwnedOutputStyle = styleContent !== null
+          ? isZcfOutputStyleFileContent(outputStyle, styleContent)
+          : outputStyleOwnershipMatches
+        if (isOwnedOutputStyle) {
           delete settings.outputStyle
           result.removedConfigs.push(i18n.t('uninstall:zcfOutputStyleRemoved'))
           modified = true
@@ -1072,11 +1110,8 @@ export class ZcfUninstaller {
             && typeof serverEnv?.EXA_API_KEY === 'string'
             && ownershipMarker === hashConfigValue(serverEnv.EXA_API_KEY)
           const isMarkedOwned = key.toLowerCase() !== 'exa' && ownershipMarker !== undefined
-          const isLegacyOwned = key.toLowerCase() !== 'exa'
-            && ownershipMarker === undefined
-            && isZcfMcpServerConfig(key, server)
           if (zcfMcpIds.has(key.toLowerCase())
-            && (isMarkedOwned || isExaOwned || isLegacyOwned)
+            && (isMarkedOwned || isExaOwned)
             && isZcfMcpServerConfig(key, server)) {
             delete mcpServers[key]
             result.removedConfigs.push(i18n.t('uninstall:zcfMcpServerRemoved', { key }))
@@ -1311,10 +1346,9 @@ export class ZcfUninstaller {
    */
   async removeZcfGlobalSkills(): Promise<UninstallResult> {
     const result = createEmptyUninstallResult()
-    const skillRoots = [
-      join(homedir(), '.claude', 'skills'),
-      join(homedir(), '.agents', 'skills'),
-    ]
+    // ~/.agents/skills is shared with Codex; Codex owns that canonical root.
+    // Claude's symlinks under ~/.claude/skills can be removed independently.
+    const skillRoots = [join(homedir(), '.claude', 'skills')]
 
     try {
       let cleanupFailed = false
@@ -1375,6 +1409,20 @@ export class ZcfUninstaller {
         if (!(await pathExists(legacyPath)))
           continue
 
+        const content = readTextFile(legacyPath)
+        if (content === null)
+          continue
+
+        let parsedConfig: unknown
+        try {
+          parsedConfig = JSON.parse(content)
+        }
+        catch {
+          continue
+        }
+        if (!isLegacyClaudeOnlyJsonConfig(parsedConfig))
+          continue
+
         const trashResult = await moveToTrash(legacyPath)
         if (!trashResult[0]?.success) {
           cleanupFailed = true
@@ -1402,9 +1450,11 @@ export class ZcfUninstaller {
    */
   async uninstallZcfConfig(): Promise<UninstallResult> {
     const results: UninstallResult[] = []
-    results.push(await this.removeZcfSettings())
+    const settingsResult = await this.removeZcfSettings()
+    results.push(settingsResult)
     results.push(await this.removeZcfClaudeConfig())
-    results.push(await this.removeZcfClaudeVscConfig())
+    if (settingsResult.success)
+      results.push(await this.removeZcfClaudeVscConfig())
     results.push(await this.removeZcfClaudeMd())
     results.push(await this.removeZcfOutputStyles())
     results.push(await this.removeZcfWorkflowArtifacts())

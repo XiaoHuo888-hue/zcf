@@ -64,6 +64,7 @@
   "zcfUnknownTrashError": "未知的废纸篓错误",
   "zcfResourceTrashFailed": "将 ZCF 资源 {{resource}} 移至废纸篓失败：{{error}}",
   "zcfConfigRemovalFailed": "移除 ZCF 配置失败：{{error}}",
+  "zcfClaudeConfigRemoved": "共享 ZCF 配置中的 Claude Code 部分",
   "zcfSettingsRemovalFailed": "移除 ZCF 设置失败：{{error}}",
   "zcfClaudeConfigRemovalFailed": "移除 ZCF Claude 配置失败：{{error}}",
   "zcfClaudeMarkerRemovalFailed": "移除 ZCF Claude 标记失败：{{error}}",

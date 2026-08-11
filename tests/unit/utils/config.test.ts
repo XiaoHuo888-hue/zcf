@@ -17,7 +17,7 @@ import {
   updateCustomModel,
   updateDefaultModel,
 } from '../../../src/utils/config'
-import { hashConfigValue, markZcfLanguageDirective } from '../../../src/utils/config-ownership'
+import { markZcfLanguageDirective } from '../../../src/utils/config-ownership'
 import * as fsOps from '../../../src/utils/fs-operations'
 import * as jsonConfig from '../../../src/utils/json-config'
 import * as permissionCleaner from '../../../src/utils/permission-cleaner'
@@ -813,7 +813,7 @@ describe('config utilities', () => {
       )
     })
 
-    it('should preserve ownership metadata for template settings after official login', () => {
+    it('should not infer ownership metadata for pre-existing template settings', () => {
       vi.mocked(jsonConfig.readJsonConfig)
         .mockReturnValueOnce({ includeCoAuthoredBy: false, hooks: {} })
         .mockReturnValueOnce({ primaryApiKey: 'zcf', zcfManagedEnvHashes: { ANTHROPIC_API_KEY: 'hash' } })
@@ -821,13 +821,7 @@ describe('config utilities', () => {
 
       switchToOfficialLogin()
 
-      expect(jsonConfig.writeJsonConfig).toHaveBeenLastCalledWith(CLAUDE_VSC_CONFIG_FILE, {
-        zcfManagedSettingsFields: ['includeCoAuthoredBy', 'hooks'],
-        zcfManagedSettingsHashes: {
-          includeCoAuthoredBy: hashConfigValue(JSON.stringify(false)),
-          hooks: hashConfigValue(JSON.stringify({})),
-        },
-      })
+      expect(jsonConfig.writeJsonConfig).toHaveBeenLastCalledWith(CLAUDE_VSC_CONFIG_FILE, {})
     })
 
     it('should keep hasCompletedOnboarding flag in ~/.claude.json', () => {

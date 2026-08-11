@@ -40,6 +40,40 @@ export function readTextFile(filePath: string): string | null {
   }
 }
 
+/** Remove TOML sections owned by the given section names while keeping others intact. */
+export function removeTomlSections(content: string, sectionNames: readonly string[]): string | null {
+  const ownedSections = new Set(sectionNames.map(section => section.toLowerCase()))
+  const lines = content.split(/\r?\n/)
+  const output: string[] = []
+  let inOwnedSection = false
+  let removed = false
+
+  for (const line of lines) {
+    const trimmedLine = line.trim()
+    if (trimmedLine.startsWith('[') && trimmedLine.endsWith(']')) {
+      const sectionName = trimmedLine.slice(1, -1).trim().toLowerCase()
+      inOwnedSection = false
+      for (const section of ownedSections) {
+        if (sectionName === section || sectionName.startsWith(`${section}.`)) {
+          inOwnedSection = true
+          break
+        }
+      }
+    }
+
+    if (inOwnedSection) {
+      removed = true
+      continue
+    }
+    output.push(line)
+  }
+
+  if (!removed)
+    return null
+
+  return output.join('\n').replace(/\n{3,}/g, '\n\n')
+}
+
 export function hasFrontmatterValue(content: string, key: string, value: string): boolean {
   const normalizedContent = content.replace(/\r\n?/g, '\n')
   if (!normalizedContent.startsWith('---\n'))

@@ -45,6 +45,7 @@ import {
   getErrorMessage,
   isZcfSkillContent,
   readTextFile,
+  removeTomlSections,
 } from '../uninstall-helpers'
 
 export type CodexUninstallItem
@@ -189,7 +190,7 @@ const LEGACY_CODEX_SYSTEM_PROMPT_FINGERPRINTS = [
   'a87607a9a8e788df025b4ffb336d82e9476755203a5e9ee76f825feb404acfb7',
 ]
 
-const LEGACY_CODEX_LANGUAGE_DIRECTIVE = /\n+\*\*Most Important:Always respond in [^*\r\n]+\*\*\s*$/i
+const LEGACY_CODEX_LANGUAGE_DIRECTIVE = /\n+\*\*Most Important:Always respond in (?:English|Chinese-simplified)\*\*\s*$/i
 
 function getLegacyCodexSystemPromptBody(content: string): string | null {
   const normalizedContent = content.replace(/\r\n?/g, '\n').trimEnd()
@@ -202,41 +203,6 @@ function getLegacyCodexSystemPromptBody(content: string): string | null {
 
   const body = normalizedContent.slice(0, directive.index).trimEnd()
   return LEGACY_CODEX_SYSTEM_PROMPT_FINGERPRINTS.includes(hashConfigValue(body)) ? body : null
-}
-
-function stripLegacyCodexLanguageDirective(content: string): string | null {
-  const normalizedContent = content.replace(/\r\n?/g, '\n')
-  const directive = normalizedContent.match(LEGACY_CODEX_LANGUAGE_DIRECTIVE)
-  if (!directive || directive.index === undefined)
-    return null
-
-  return normalizedContent.slice(0, directive.index).trimEnd()
-}
-
-function removeCodexTomlSection(content: string): string | null {
-  const lines = content.split(/\r?\n/)
-  const output: string[] = []
-  let inCodexSection = false
-  let removed = false
-
-  for (const line of lines) {
-    const trimmedLine = line.trim()
-    if (trimmedLine.startsWith('[') && trimmedLine.endsWith(']')) {
-      const sectionName = trimmedLine.slice(1, -1).trim().toLowerCase()
-      inCodexSection = sectionName === 'codex' || sectionName.startsWith('codex.')
-    }
-
-    if (inCodexSection) {
-      removed = true
-      continue
-    }
-    output.push(line)
-  }
-
-  if (!removed)
-    return null
-
-  return output.join('\n').replace(/\n{3,}/g, '\n\n')
 }
 
 function isLegacyCodexOnlyJsonConfig(config: unknown): boolean {
@@ -929,9 +895,7 @@ export class CodexUninstaller {
           const markedContent = stripZcfLanguageDirective(contentBody)
           const cleanedContent = markedContent !== null
             ? markedContent.trimEnd()
-            : promptOwnership === null
-              ? stripLegacyCodexLanguageDirective(contentBody)
-              : null
+            : null
           if (cleanedContent !== null) {
             writeFileSync(CODEX_AGENTS_FILE, `${cleanedContent}\n`)
             if (cleanedContent !== contentBody.trimEnd())
@@ -1257,16 +1221,11 @@ export class CodexUninstaller {
       const content = readFileSync(CODEX_CONFIG_FILE, 'utf8')
       const cleanup = cleanZcfCodexConfig(content)
 
-      if (cleanup.content !== content)
-        writeFileSync(CODEX_CONFIG_FILE, cleanup.content)
-
-      if (cleanup.removedApiConfig)
-        result.removedConfigs.push(i18n.t('codex:zcfApiConfigRemoved'))
-      if (cleanup.removedMcpConfig)
-        result.removedConfigs.push(i18n.t('codex:zcfMcpConfigRemoved'))
-
       if (cleanup.removedApiConfig && await pathExists(CODEX_AUTH_FILE)) {
-        const auth = readJsonConfig<Record<string, unknown>>(CODEX_AUTH_FILE) || {}
+        const auth = readJsonConfig<Record<string, unknown>>(CODEX_AUTH_FILE)
+        if (!auth || Array.isArray(auth))
+          throw new Error('Unable to read Codex auth configuration')
+
         const authKeys = new Set([...cleanup.authKeys, ...cleanup.providerIds])
         const legacyAuthKeys = new Set(cleanup.legacyAuthKeys)
         const credentialHashes = new Set(cleanup.credentialHashes)
@@ -1302,6 +1261,14 @@ export class CodexUninstaller {
           result.removedConfigs.push(i18n.t('codex:zcfAuthConfigRemoved'))
         }
       }
+
+      if (cleanup.content !== content)
+        writeFileSync(CODEX_CONFIG_FILE, cleanup.content)
+
+      if (cleanup.removedApiConfig)
+        result.removedConfigs.push(i18n.t('codex:zcfApiConfigRemoved'))
+      if (cleanup.removedMcpConfig)
+        result.removedConfigs.push(i18n.t('codex:zcfMcpConfigRemoved'))
 
       result.success = true
     }
@@ -1374,7 +1341,7 @@ export class CodexUninstaller {
 
         if (configPath === ZCF_CONFIG_FILE) {
           const content = readTextFile(configPath)
-          const cleanedContent = content === null ? null : removeCodexTomlSection(content)
+          const cleanedContent = content === null ? null : removeTomlSections(content, ['codex'])
           if (cleanedContent !== null) {
             writeFileSync(configPath, cleanedContent)
             result.removedConfigs.push(i18n.t('codex:zcfApiConfigRemoved'))
