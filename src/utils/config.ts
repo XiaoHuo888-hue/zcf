@@ -106,14 +106,18 @@ export function configureApi(apiConfig: ApiConfig | null): ApiConfig | null {
     settings.env = {}
   }
 
+  const managedEnv: Record<string, string> = {}
+
   // Update API configuration based on auth type
   if (apiConfig.authType === 'api_key') {
     settings.env.ANTHROPIC_API_KEY = apiConfig.key
+    managedEnv.ANTHROPIC_API_KEY = apiConfig.key
     // Remove auth token if switching to API key
     delete settings.env.ANTHROPIC_AUTH_TOKEN
   }
   else if (apiConfig.authType === 'auth_token') {
     settings.env.ANTHROPIC_AUTH_TOKEN = apiConfig.key
+    managedEnv.ANTHROPIC_AUTH_TOKEN = apiConfig.key
     // Remove API key if switching to auth token
     delete settings.env.ANTHROPIC_API_KEY
   }
@@ -121,6 +125,7 @@ export function configureApi(apiConfig: ApiConfig | null): ApiConfig | null {
   // Always update URL if provided
   if (apiConfig.url) {
     settings.env.ANTHROPIC_BASE_URL = apiConfig.url
+    managedEnv.ANTHROPIC_BASE_URL = apiConfig.url
   }
 
   writeJsonConfig(SETTINGS_FILE, settings)
@@ -128,7 +133,7 @@ export function configureApi(apiConfig: ApiConfig | null): ApiConfig | null {
   // Set primaryApiKey for third-party API (Claude Code 2.0 requirement)
   if (apiConfig.authType) {
     try {
-      setPrimaryApiKey(settings.env)
+      setPrimaryApiKey(managedEnv)
     }
     catch (error) {
       ensureI18nInitialized()

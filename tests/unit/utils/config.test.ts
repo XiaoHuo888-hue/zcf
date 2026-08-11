@@ -195,6 +195,32 @@ describe('config utilities', () => {
       expect(writtenSettings.env.OTHER_ENV).toBe('keep-me')
     })
 
+    it('should mark only API env values written by ZCF as managed', () => {
+      const defaultSettings = { env: {} }
+      const existingSettings = {
+        env: {
+          ANTHROPIC_MODEL: 'user-selected-model',
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: 'user-selected-haiku',
+          OTHER_ENV: 'keep-me',
+        },
+      }
+
+      vi.mocked(jsonConfig.readJsonConfig)
+        .mockReturnValueOnce(defaultSettings)
+        .mockReturnValueOnce(existingSettings)
+
+      configureApi({
+        authType: 'api_key',
+        key: 'new-api-key',
+        url: 'https://api.test.com',
+      })
+
+      expect(claudeConfig.setPrimaryApiKey).toHaveBeenCalledWith({
+        ANTHROPIC_API_KEY: 'new-api-key',
+        ANTHROPIC_BASE_URL: 'https://api.test.com',
+      })
+    })
+
     describe('claude Code 2.0 API enhancements', () => {
       beforeEach(() => {
         vi.clearAllMocks()

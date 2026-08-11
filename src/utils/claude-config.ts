@@ -266,8 +266,10 @@ export function setPrimaryApiKey(managedEnv?: Record<string, unknown>): void {
     config.primaryApiKey = 'zcf'
     if (managedEnv) {
       const managedEnvHashes = createConfigValueHashes(managedEnv)
-      if (Object.keys(managedEnvHashes).length > 0)
-        config.zcfManagedEnvHashes = managedEnvHashes
+      const existingManagedEnvHashes = config.zcfManagedEnvHashes || {}
+      const combinedManagedEnvHashes = { ...existingManagedEnvHashes, ...managedEnvHashes }
+      if (Object.keys(combinedManagedEnvHashes).length > 0)
+        config.zcfManagedEnvHashes = combinedManagedEnvHashes
       else
         delete config.zcfManagedEnvHashes
     }
