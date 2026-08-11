@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { pathExists } from 'fs-extra'
 import { join } from 'pathe'
 import { exec } from 'tinyexec'
+import { MCP_SERVICE_CONFIGS } from '../config/mcp-services'
 import { getAllWorkflowSkillNames } from '../config/workflows'
 import { LEGACY_ZCF_CONFIG_FILES, SETTINGS_FILE, ZCF_CONFIG_FILE } from '../constants'
 import { i18n } from '../i18n'
@@ -31,7 +32,14 @@ export interface UninstallResult {
   warnings: string[] // Warning messages
 }
 
-const ZCF_ENV_KEYS = [
+const ZCF_TEMPLATE_ENV_VALUES: Record<string, string> = {
+  DISABLE_TELEMETRY: '1',
+  DISABLE_ERROR_REPORTING: '1',
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+  MCP_TIMEOUT: '60000',
+}
+
+const ZCF_API_ENV_KEYS = new Set([
   'ANTHROPIC_API_KEY',
   'ANTHROPIC_AUTH_TOKEN',
   'ANTHROPIC_BASE_URL',
@@ -40,11 +48,7 @@ const ZCF_ENV_KEYS = [
   'ANTHROPIC_DEFAULT_SONNET_MODEL',
   'ANTHROPIC_DEFAULT_OPUS_MODEL',
   'ANTHROPIC_SMALL_FAST_MODEL',
-  'DISABLE_TELEMETRY',
-  'DISABLE_ERROR_REPORTING',
-  'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
-  'MCP_TIMEOUT',
-] as const
+])
 
 const ZCF_MCP_SERVER_IDS = [
   'context7',
@@ -99,6 +103,134 @@ const ZCF_PERMISSION_ALLOW = [
   'mcp__open-websearch',
   'mcp__serena',
 ] as const
+
+const ZCF_LEGACY_WORKFLOW_FILES = [
+  'init-project.md',
+  'workflow.md',
+  'feat.md',
+  'git-commit.md',
+  'git-rollback.md',
+  'git-cleanBranches.md',
+  'git-clean-branches.md',
+  'git-worktree.md',
+  'bmad-init.md',
+] as const
+
+const ZCF_LEGACY_AGENT_FILES = [
+  'init-architect.md',
+  'get-current-datetime.md',
+  'planner.md',
+  'ui-ux-designer.md',
+] as const
+
+function readTextFile(filePath: string): string | null {
+  try {
+    return readFileSync(filePath, 'utf8')
+  }
+  catch {
+    return null
+  }
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function hasFrontmatterValue(content: string, key: string, value: string): boolean {
+  if (!content.startsWith('---\n'))
+    return false
+  const frontmatterEnd = content.indexOf('\n---', 4)
+  if (frontmatterEnd < 0)
+    return false
+  const frontmatter = content.slice(4, frontmatterEnd)
+
+  return new RegExp(`^[ \t]*${escapeRegExp(key)}:[ \t]*['"]?${escapeRegExp(value)}['"]?[ \t]*$`, 'im').test(frontmatter)
+}
+
+function isZcfOutputStyleContent(styleName: string, content: string): boolean {
+  if (!hasFrontmatterValue(content, 'name', styleName))
+    return false
+
+  return /^#[ \t][^\r\n]*(?:Output Style|输出样式)[ \t]*$/im.test(content)
+    && /^##[ \t]+(?:Style Overview|样式概述|Identity Definition|身份定义|Core Behavioral Standards|核心行为规范|Core Behavior Protocols|核心行为协议)[ \t]*$/im.test(content)
+}
+
+function isZcfSkillContent(skillName: string, content: string): boolean {
+  return hasFrontmatterValue(content, 'name', skillName)
+    && /^disable-model-invocation:[ \t]*true[ \t]*$/im.test(content)
+}
+
+function isZcfMcpServerConfig(serverId: string, server: unknown): boolean {
+  const service = MCP_SERVICE_CONFIGS.find(config => config.id.toLowerCase() === serverId.toLowerCase())
+  if (!service || !server || typeof server !== 'object')
+    return false
+
+  const candidate = server as Record<string, any>
+  const expected = service.config
+
+  if (expected.url)
+    return candidate.url === expected.url
+
+  if (!expected.command || typeof candidate.command !== 'string')
+    return false
+
+  const candidateArgs = Array.isArray(candidate.args) ? candidate.args.map(String) : []
+  const commandMatches = candidate.command === expected.command
+    || (candidate.command === 'cmd' && candidateArgs.includes(expected.command))
+  if (!commandMatches)
+    return false
+
+  const expectedArgs = expected.args || []
+  if (!expectedArgs.every(arg => candidateArgs.includes(arg)))
+    return false
+
+  const expectedEnv = expected.env || {}
+  const candidateEnv = candidate.env && typeof candidate.env === 'object' ? candidate.env : {}
+  return Object.entries(expectedEnv).every(([key, value]) => {
+    if (serverId.toLowerCase() === 'exa' && key === 'EXA_API_KEY')
+      return Object.prototype.hasOwnProperty.call(candidateEnv, key)
+    return candidateEnv[key] === value
+  })
+}
+
+function isZcfLegacyCommand(filePath: string, content: string): boolean {
+  const fileName = filePath.split('/').pop()?.toLowerCase()
+  if (!fileName)
+    return false
+
+  if (/zcf:workflow/i.test(content) || /#\s+Claude Command:/i.test(content))
+    return true
+  if (fileName === 'workflow.md')
+    return /structured six[- ]phase workflow/i.test(content)
+  if (fileName === 'feat.md')
+    return /\$ARGUMENTS/.test(content) && /##\s+Core Workflow/i.test(content)
+  if (fileName === 'init-project.md')
+    return /get-current-datetime|init-architect|module-level.*CLAUDE\.md/i.test(content)
+  if (fileName === 'bmad-init.md')
+    return /#\s+\/bmad-init Command/i.test(content)
+
+  return false
+}
+
+function isZcfLegacyAgent(filePath: string, content: string): boolean {
+  const fileName = filePath.split('/').pop()?.replace(/\.md$/i, '')
+  if (!fileName || !ZCF_LEGACY_AGENT_FILES.some(name => name.replace(/\.md$/, '') === fileName))
+    return false
+
+  if (!hasFrontmatterValue(content, 'name', fileName))
+    return false
+
+  return /^color:[ \t]*\S+/im.test(content)
+    && /CLAUDE\.md|project planning|UI\/UX|date command|当前时间/i.test(content)
+}
+
+function isZcfLanguageOnlyClaudeMd(content: string): boolean {
+  return /^Always respond in [^\r\n]+$/i.test(content.trim())
+}
+
+function getZcfTrashWarning(resource: string, error: string): string {
+  return i18n.t('uninstall:zcfResourceTrashFailed', { resource, error })
+}
 
 function createEmptyUninstallResult(): UninstallResult {
   return {
@@ -583,9 +715,11 @@ export class ZcfUninstaller {
       if (await pathExists(zcfConfigPath)) {
         const trashResult = await moveToTrash(zcfConfigPath)
         if (!trashResult[0]?.success) {
-          result.warnings.push(trashResult[0]?.error || 'Failed to move to trash')
+          result.warnings.push(getZcfTrashWarning(relativeName, trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError')))
         }
-        result.removed.push(relativeName)
+        else {
+          result.removed.push(relativeName)
+        }
         result.success = true
       }
       else {
@@ -594,7 +728,7 @@ export class ZcfUninstaller {
       }
     }
     catch (error: any) {
-      result.errors.push(`Failed to remove ZCF config: ${error.message}`)
+      result.errors.push(i18n.t('uninstall:zcfConfigRemovalFailed', { error: error.message }))
     }
 
     return result
@@ -617,10 +751,19 @@ export class ZcfUninstaller {
 
       const settings = readJsonConfig<Record<string, any>>(settingsPath) || {}
       let modified = false
+      const claudeVscConfigPath = join(homedir(), '.claude', 'config.json')
+      const hasZcfApiMarker = await pathExists(claudeVscConfigPath)
+        && readJsonConfig<Record<string, any>>(claudeVscConfigPath)?.primaryApiKey === 'zcf'
+      const hasCompleteTemplateEnv = settings.env && typeof settings.env === 'object'
+        && Object.entries(ZCF_TEMPLATE_ENV_VALUES).every(([key, value]) => settings.env[key] === value)
 
       if (settings.env && typeof settings.env === 'object') {
-        for (const key of ZCF_ENV_KEYS) {
-          if (Object.prototype.hasOwnProperty.call(settings.env, key)) {
+        for (const key of Object.keys(settings.env)) {
+          const isTemplateValue = (hasZcfApiMarker || hasCompleteTemplateEnv)
+            && Object.prototype.hasOwnProperty.call(ZCF_TEMPLATE_ENV_VALUES, key)
+            && settings.env[key] === ZCF_TEMPLATE_ENV_VALUES[key]
+          const isMarkedApiValue = hasZcfApiMarker && ZCF_API_ENV_KEYS.has(key)
+          if (isTemplateValue || isMarkedApiValue) {
             delete settings.env[key]
             result.removedConfigs.push(`settings.json env.${key}`)
             modified = true
@@ -632,13 +775,18 @@ export class ZcfUninstaller {
         }
       }
 
-      if (Object.prototype.hasOwnProperty.call(settings, 'outputStyle')) {
-        delete settings.outputStyle
-        result.removedConfigs.push('outputStyle from settings.json')
-        modified = true
+      if (typeof settings.outputStyle === 'string'
+        && (ZCF_OUTPUT_STYLE_NAMES as readonly string[]).includes(settings.outputStyle)) {
+        const stylePath = join(homedir(), '.claude', 'output-styles', `${settings.outputStyle}.md`)
+        const styleContent = await pathExists(stylePath) ? readTextFile(stylePath) : null
+        if (styleContent && isZcfOutputStyleContent(settings.outputStyle, styleContent)) {
+          delete settings.outputStyle
+          result.removedConfigs.push('ZCF outputStyle from settings.json')
+          modified = true
+        }
       }
 
-      if (settings.statusLine?.command?.includes('ccline')) {
+      if (settings.statusLine?.command === '~/.claude/ccline/ccline') {
         delete settings.statusLine
         result.removedConfigs.push('CCometixLine statusLine from settings.json')
         modified = true
@@ -646,30 +794,35 @@ export class ZcfUninstaller {
 
       if (settings.permissions?.allow && Array.isArray(settings.permissions.allow)) {
         const zcfPermissions = new Set<string>(ZCF_PERMISSION_ALLOW)
-        const filteredAllow = settings.permissions.allow.filter((permission: unknown) => {
-          return typeof permission !== 'string' || !zcfPermissions.has(permission)
-        })
-        if (filteredAllow.length !== settings.permissions.allow.length) {
-          if (filteredAllow.length > 0)
-            settings.permissions.allow = filteredAllow
-          else
-            delete settings.permissions.allow
-          result.removedConfigs.push('ZCF permissions from settings.json')
-          modified = true
+        const hasCompleteTemplatePermissions = ZCF_PERMISSION_ALLOW.every(permission => settings.permissions.allow.includes(permission))
+        if (hasZcfApiMarker || hasCompleteTemplatePermissions) {
+          const filteredAllow = settings.permissions.allow.filter((permission: unknown) => {
+            return typeof permission !== 'string' || !zcfPermissions.has(permission)
+          })
+          if (filteredAllow.length !== settings.permissions.allow.length) {
+            if (filteredAllow.length > 0)
+              settings.permissions.allow = filteredAllow
+            else
+              delete settings.permissions.allow
+            result.removedConfigs.push('ZCF permissions from settings.json')
+            modified = true
+          }
         }
-        if (settings.permissions && Object.keys(settings.permissions).length === 0) {
+        if ((hasZcfApiMarker || hasCompleteTemplatePermissions)
+          && settings.permissions
+          && Object.keys(settings.permissions).length === 0) {
           delete settings.permissions
           modified = true
         }
       }
 
-      if (settings.includeCoAuthoredBy === false) {
+      if (hasZcfApiMarker && settings.includeCoAuthoredBy === false) {
         delete settings.includeCoAuthoredBy
         result.removedConfigs.push('includeCoAuthoredBy from settings.json')
         modified = true
       }
 
-      if (settings.hooks && typeof settings.hooks === 'object' && Object.keys(settings.hooks).length === 0) {
+      if (hasZcfApiMarker && settings.hooks && typeof settings.hooks === 'object' && Object.keys(settings.hooks).length === 0) {
         delete settings.hooks
         result.removedConfigs.push('hooks from settings.json')
         modified = true
@@ -681,7 +834,7 @@ export class ZcfUninstaller {
       result.success = true
     }
     catch (error: any) {
-      result.errors.push(`Failed to remove ZCF settings: ${error.message}`)
+      result.errors.push(i18n.t('uninstall:zcfSettingsRemovalFailed', { error: error.message }))
     }
 
     return result
@@ -708,28 +861,15 @@ export class ZcfUninstaller {
       if (mcpServers && typeof mcpServers === 'object') {
         const zcfMcpIds = new Set(ZCF_MCP_SERVER_IDS.map(id => id.toLowerCase()))
         for (const key of Object.keys(mcpServers)) {
-          if (zcfMcpIds.has(key.toLowerCase())) {
+          if (zcfMcpIds.has(key.toLowerCase()) && isZcfMcpServerConfig(key, mcpServers[key])) {
             delete mcpServers[key]
             result.removedConfigs.push(`ZCF MCP server ${key} from .claude.json`)
             modified = true
           }
         }
-        if (Object.keys(mcpServers).length === 0) {
+        if (modified && Object.keys(mcpServers).length === 0) {
           delete config.mcpServers
-          modified = true
         }
-      }
-
-      if (config.hasCompletedOnboarding === true) {
-        delete config.hasCompletedOnboarding
-        result.removedConfigs.push('hasCompletedOnboarding from .claude.json')
-        modified = true
-      }
-
-      if (config.customApiKeyResponses) {
-        delete config.customApiKeyResponses
-        result.removedConfigs.push('customApiKeyResponses from .claude.json')
-        modified = true
       }
 
       if (modified)
@@ -738,7 +878,7 @@ export class ZcfUninstaller {
       result.success = true
     }
     catch (error: any) {
-      result.errors.push(`Failed to remove ZCF Claude configuration: ${error.message}`)
+      result.errors.push(i18n.t('uninstall:zcfClaudeConfigRemovalFailed', { error: error.message }))
     }
 
     return result
@@ -766,7 +906,7 @@ export class ZcfUninstaller {
       result.success = true
     }
     catch (error: any) {
-      result.errors.push(`Failed to remove ZCF Claude marker: ${error.message}`)
+      result.errors.push(i18n.t('uninstall:zcfClaudeMarkerRemovalFailed', { error: error.message }))
     }
 
     return result
@@ -787,16 +927,17 @@ export class ZcfUninstaller {
       }
 
       const content = String(readFileSync(claudeMdPath, 'utf8')).trim()
-      if (/^Always respond in .+$/i.test(content)) {
+      if (isZcfLanguageOnlyClaudeMd(content)) {
         const trashResult = await moveToTrash(claudeMdPath)
         if (!trashResult[0]?.success)
-          result.warnings.push(trashResult[0]?.error || 'Failed to move to trash')
-        result.removed.push('CLAUDE.md')
+          result.warnings.push(getZcfTrashWarning('CLAUDE.md', trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError')))
+        else
+          result.removed.push('CLAUDE.md')
       }
       result.success = true
     }
     catch (error: any) {
-      result.errors.push(`Failed to remove ZCF CLAUDE.md: ${error.message}`)
+      result.errors.push(i18n.t('uninstall:zcfClaudeMdRemovalFailed', { error: error.message }))
     }
 
     return result
@@ -815,15 +956,74 @@ export class ZcfUninstaller {
         if (!(await pathExists(stylePath)))
           continue
 
+        const styleContent = readTextFile(stylePath)
+        if (!styleContent || !isZcfOutputStyleContent(styleName, styleContent))
+          continue
+
         const trashResult = await moveToTrash(stylePath)
         if (!trashResult[0]?.success)
-          result.warnings.push(trashResult[0]?.error || `Failed to move ${styleName} to trash`)
-        result.removed.push(`output-styles/${styleName}.md`)
+          result.warnings.push(getZcfTrashWarning(`output-styles/${styleName}.md`, trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError')))
+        else
+          result.removed.push(`output-styles/${styleName}.md`)
       }
       result.success = true
     }
     catch (error: any) {
-      result.errors.push(`Failed to remove ZCF output styles: ${error.message}`)
+      result.errors.push(i18n.t('uninstall:zcfOutputStylesRemovalFailed', { error: error.message }))
+    }
+
+    return result
+  }
+
+  /**
+   * Remove legacy workflow files only when their contents match ZCF templates.
+   * The old layout used shared command and agent locations, so path names alone
+   * are not sufficient ownership evidence.
+   */
+  async removeZcfWorkflowArtifacts(): Promise<UninstallResult> {
+    const result = createEmptyUninstallResult()
+    const claudeDir = join(homedir(), '.claude')
+    const candidateFiles = new Set<string>()
+
+    for (const fileName of ['workflow.md', 'feat.md'])
+      candidateFiles.add(join(claudeDir, 'commands', fileName))
+
+    for (const fileName of ZCF_LEGACY_WORKFLOW_FILES)
+      candidateFiles.add(join(claudeDir, 'commands', 'zcf', fileName))
+
+    for (const fileName of ZCF_LEGACY_AGENT_FILES) {
+      candidateFiles.add(join(claudeDir, 'agents', fileName))
+      candidateFiles.add(join(claudeDir, 'agents', 'zcf', fileName))
+      candidateFiles.add(join(claudeDir, 'agents', 'zcf', 'common', fileName))
+      candidateFiles.add(join(claudeDir, 'agents', 'zcf', 'plan', fileName))
+    }
+
+    try {
+      for (const filePath of candidateFiles) {
+        if (!(await pathExists(filePath)))
+          continue
+
+        const content = readTextFile(filePath)
+        const isAgent = filePath.includes('/agents/')
+        const isOwned = content !== null && (isAgent
+          ? isZcfLegacyAgent(filePath, content)
+          : isZcfLegacyCommand(filePath, content))
+        if (!isOwned)
+          continue
+
+        const trashResult = await moveToTrash(filePath)
+        const displayPath = filePath.replace(claudeDir, '~/.claude')
+        if (!trashResult[0]?.success) {
+          result.warnings.push(getZcfTrashWarning(displayPath, trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError')))
+          continue
+        }
+
+        result.removed.push(displayPath)
+      }
+      result.success = true
+    }
+    catch (error: any) {
+      result.errors.push(i18n.t('uninstall:zcfWorkflowRemovalFailed', { error: error.message }))
     }
 
     return result
@@ -834,23 +1034,39 @@ export class ZcfUninstaller {
    */
   async removeZcfGlobalSkills(): Promise<UninstallResult> {
     const result = createEmptyUninstallResult()
-    const globalSkillsDir = join(homedir(), '.agents', 'skills')
+    const skillRoots = [
+      join(homedir(), '.agents', 'skills'),
+      join(homedir(), '.claude', 'skills'),
+    ]
 
     try {
-      for (const skillName of getAllWorkflowSkillNames()) {
-        const skillPath = join(globalSkillsDir, skillName)
-        if (!(await pathExists(skillPath)))
-          continue
+      for (const skillRoot of skillRoots) {
+        for (const skillName of getAllWorkflowSkillNames()) {
+          const skillPath = join(skillRoot, skillName)
+          if (!(await pathExists(skillPath)))
+            continue
 
-        const trashResult = await moveToTrash(skillPath)
-        if (!trashResult[0]?.success)
-          result.warnings.push(trashResult[0]?.error || `Failed to move ${skillName} to trash`)
-        result.removed.push(`~/.agents/skills/${skillName}/`)
+          const skillFile = join(skillPath, 'SKILL.md')
+          if (!(await pathExists(skillFile)))
+            continue
+
+          const skillContent = readTextFile(skillFile)
+          if (!skillContent || !isZcfSkillContent(skillName, skillContent))
+            continue
+
+          const trashResult = await moveToTrash(skillPath)
+          const displayPath = skillPath.replace(homedir(), '~')
+          if (!trashResult[0]?.success) {
+            result.warnings.push(getZcfTrashWarning(displayPath, trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError')))
+            continue
+          }
+          result.removed.push(`${displayPath}/`)
+        }
       }
       result.success = true
     }
     catch (error: any) {
-      result.errors.push(`Failed to remove ZCF global skills: ${error.message}`)
+      result.errors.push(i18n.t('uninstall:zcfSkillsRemovalFailed', { error: error.message }))
     }
 
     return result
@@ -870,13 +1086,14 @@ export class ZcfUninstaller {
 
         const trashResult = await moveToTrash(legacyPath)
         if (!trashResult[0]?.success)
-          result.warnings.push(trashResult[0]?.error || 'Failed to move legacy ZCF config to trash')
-        result.removed.push(legacyPath.replace(homedir(), '~'))
+          result.warnings.push(getZcfTrashWarning(legacyPath.replace(homedir(), '~'), trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError')))
+        else
+          result.removed.push(legacyPath.replace(homedir(), '~'))
       }
       result.success = true
     }
     catch (error: any) {
-      result.errors.push(`Failed to remove legacy ZCF configs: ${error.message}`)
+      result.errors.push(i18n.t('uninstall:zcfLegacyConfigRemovalFailed', { error: error.message }))
     }
 
     return result
@@ -887,18 +1104,16 @@ export class ZcfUninstaller {
    * The Claude Code CLI, user settings, and backups are intentionally kept.
    */
   async uninstallZcfConfig(): Promise<UninstallResult> {
-    const results = await Promise.all([
-      this.removeZcfSettings(),
-      this.removeZcfClaudeConfig(),
-      this.removeZcfClaudeVscConfig(),
-      this.removeZcfClaudeMd(),
-      this.removeZcfOutputStyles(),
-      this.removeWorkflowSkills(),
-      this.removeCustomAgents(),
-      this.removeZcfGlobalSkills(),
-      this.removeZcfConfig(),
-      this.removeLegacyZcfConfigs(),
-    ])
+    const results = []
+    results.push(await this.removeZcfSettings())
+    results.push(await this.removeZcfClaudeConfig())
+    results.push(await this.removeZcfClaudeVscConfig())
+    results.push(await this.removeZcfClaudeMd())
+    results.push(await this.removeZcfOutputStyles())
+    results.push(await this.removeZcfWorkflowArtifacts())
+    results.push(await this.removeZcfGlobalSkills())
+    results.push(await this.removeZcfConfig())
+    results.push(await this.removeLegacyZcfConfigs())
 
     return mergeUninstallResults(results)
   }

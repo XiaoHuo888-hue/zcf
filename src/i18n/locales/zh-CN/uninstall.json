@@ -57,5 +57,16 @@
   "backupsNotFound": "未找到备份目录",
   "zcfConfigNotFound": "未找到 ZCF 配置文件",
   "outputStylesDirectoryNotFound": "未找到输出风格目录",
-  "uninstallFailed": "卸载 {{codeType}} 失败{{message}}"
+  "uninstallFailed": "卸载 {{codeType}} 失败{{message}}",
+  "zcfUnknownTrashError": "未知的废纸篓错误",
+  "zcfResourceTrashFailed": "将 ZCF 资源 {{resource}} 移至废纸篓失败：{{error}}",
+  "zcfConfigRemovalFailed": "移除 ZCF 配置失败：{{error}}",
+  "zcfSettingsRemovalFailed": "移除 ZCF 设置失败：{{error}}",
+  "zcfClaudeConfigRemovalFailed": "移除 ZCF Claude 配置失败：{{error}}",
+  "zcfClaudeMarkerRemovalFailed": "移除 ZCF Claude 标记失败：{{error}}",
+  "zcfClaudeMdRemovalFailed": "移除 ZCF CLAUDE.md 失败：{{error}}",
+  "zcfOutputStylesRemovalFailed": "移除 ZCF 输出风格失败：{{error}}",
+  "zcfWorkflowRemovalFailed": "移除 ZCF 工作流文件失败：{{error}}",
+  "zcfSkillsRemovalFailed": "移除 ZCF 全局 skills 失败：{{error}}",
+  "zcfLegacyConfigRemovalFailed": "移除旧版 ZCF 配置失败：{{error}}"
 }

@@ -75,29 +75,46 @@ describe('zcf-only uninstall', () => {
   describe('claude code', () => {
     it('removes ZCF-managed settings while preserving user settings', async () => {
       mockPathExists.mockResolvedValue(true as any)
-      mockReadJsonConfig.mockReturnValue({
-        env: {
-          ANTHROPIC_API_KEY: 'zcf-key',
-          ANTHROPIC_BASE_URL: 'https://example.com',
-          USER_ENV: 'keep',
-        },
-        outputStyle: 'engineer-professional',
-        permissions: { allow: ['Bash', 'UserTool'] },
-        customSetting: true,
+      mockReadJsonConfig.mockImplementation((filePath: string) => {
+        if (filePath.endsWith('/config.json'))
+          return { primaryApiKey: 'zcf' }
+        return {
+          env: {
+            ANTHROPIC_API_KEY: 'zcf-key',
+            ANTHROPIC_BASE_URL: 'https://example.com',
+            USER_ENV: 'keep',
+          },
+          outputStyle: 'engineer-professional',
+          permissions: { allow: ['Bash', 'UserTool'] },
+          customSetting: true,
+        }
       })
+      mockReadFileSync.mockReturnValue(`---
+name: engineer-professional
+description: ZCF style
+---
+
+# Engineer Professional Output Style
+
+## Style Overview
+
+ZCF style content.
+`)
 
       const result = await new ZcfUninstaller().removeZcfSettings()
 
       expect(result.success).toBe(true)
       expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.claude/settings.json', {
-        env: { USER_ENV: 'keep' },
+        env: {
+          USER_ENV: 'keep',
+        },
         permissions: { allow: ['UserTool'] },
         customSetting: true,
       })
       expect(result.removedConfigs).toEqual(expect.arrayContaining([
         'settings.json env.ANTHROPIC_API_KEY',
         'settings.json env.ANTHROPIC_BASE_URL',
-        'outputStyle from settings.json',
+        'ZCF outputStyle from settings.json',
         'ZCF permissions from settings.json',
       ]))
     })
@@ -106,10 +123,15 @@ describe('zcf-only uninstall', () => {
       mockPathExists.mockResolvedValue(true as any)
       mockReadJsonConfig.mockReturnValue({
         mcpServers: {
-          context7: { command: 'npx' },
+          context7: {
+            command: 'npx',
+            args: ['-y', '@upstash/context7-mcp@latest'],
+            env: {},
+          },
           personal: { command: 'custom' },
         },
         hasCompletedOnboarding: true,
+        customApiKeyResponses: { approved: ['keep-me'], rejected: [] },
       })
 
       const result = await new ZcfUninstaller().removeZcfClaudeConfig()
@@ -117,11 +139,30 @@ describe('zcf-only uninstall', () => {
       expect(result.success).toBe(true)
       expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.claude.json', {
         mcpServers: { personal: { command: 'custom' } },
+        hasCompletedOnboarding: true,
+        customApiKeyResponses: { approved: ['keep-me'], rejected: [] },
       })
       expect(result.removedConfigs).toEqual(expect.arrayContaining([
         'ZCF MCP server context7 from .claude.json',
-        'hasCompletedOnboarding from .claude.json',
       ]))
+    })
+
+    it('preserves a same-name custom MCP server and built-in output styles', async () => {
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadJsonConfig.mockReturnValue({
+        env: { DISABLE_TELEMETRY: '1', USER_ENV: 'keep' },
+        mcpServers: {
+          context7: { command: 'node', args: ['custom-context7.js'] },
+        },
+        outputStyle: 'learning',
+      })
+
+      const settingsResult = await new ZcfUninstaller().removeZcfSettings()
+      const mcpResult = await new ZcfUninstaller().removeZcfClaudeConfig()
+
+      expect(settingsResult.success).toBe(true)
+      expect(mcpResult.success).toBe(true)
+      expect(mockWriteJsonConfig).not.toHaveBeenCalled()
     })
   })
 
@@ -153,7 +194,7 @@ command = "custom"
       mockReadJsonConfig.mockReturnValue({
         'ZCF_PROVIDER_API_KEY': 'zcf-secret',
         'zcf-provider': 'zcf-secret-2',
-        'OPENAI_API_KEY': 'zcf-openai-secret',
+        'OPENAI_API_KEY': 'zcf-secret',
         'USER_API_KEY': 'keep',
       })
 
@@ -176,6 +217,55 @@ command = "custom"
         'codex:zcfMcpConfigRemoved',
         'codex:zcfAuthConfigRemoved',
       ]))
+    })
+
+    it('preserves unmarked providers and unrelated OPENAI_API_KEY credentials', async () => {
+      const configContent = `model = "gpt-5.2"
+model_provider = "personal-provider"
+
+[model_providers.personal-provider]
+name = "Personal Provider"
+temp_env_key = "PERSONAL_API_KEY"
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml') || filePath.endsWith('/auth.json'))
+      mockReadFileSync.mockReturnValue(configContent)
+      mockReadJsonConfig.mockReturnValue({
+        PERSONAL_API_KEY: 'personal-secret',
+        OPENAI_API_KEY: 'personal-openai-secret',
+      })
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).not.toHaveBeenCalled()
+      expect(mockWriteJsonConfig).not.toHaveBeenCalled()
+    })
+
+    it('keeps user AGENTS.md and prompts while removing only ZCF-owned legacy files', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => {
+        return filePath === '/home/user/.codex/AGENTS.md'
+          || filePath === '/home/user/.codex/prompts'
+          || filePath.endsWith('/workflow.md')
+          || filePath.endsWith('/personal.md')
+      })
+      mockReadFileSync.mockImplementation((filePath: any) => {
+        if (filePath.endsWith('/AGENTS.md'))
+          return '# My instructions\n\nKeep this file.\n'
+        if (filePath.endsWith('/workflow.md'))
+          return '# Workflow\n\n/zcf:workflow <TASK_DESCRIPTION>\n'
+        return '# Personal prompt\n'
+      })
+
+      const uninstaller = new CodexUninstaller()
+      const promptResult = await uninstaller.removeSystemPrompt()
+      const workflowResult = await uninstaller.removeWorkflow()
+
+      expect(promptResult.success).toBe(true)
+      expect(promptResult.removed).toEqual([])
+      expect(workflowResult.success).toBe(true)
+      expect(workflowResult.removed).toEqual(['prompts/workflow.md'])
+      expect(mockMoveToTrash).toHaveBeenCalledWith('/home/user/.codex/prompts/workflow.md')
+      expect(mockMoveToTrash).not.toHaveBeenCalledWith('/home/user/.codex/AGENTS.md')
     })
 
     it('keeps the Codex CLI and backups in ZCF-only mode', async () => {

@@ -57,5 +57,16 @@
   "backupsNotFound": "Backup directory not found",
   "zcfConfigNotFound": "ZCF configuration file not found",
   "outputStylesDirectoryNotFound": "Output styles directory not found",
-  "uninstallFailed": "Failed to uninstall {{codeType}}{{message}}"
+  "uninstallFailed": "Failed to uninstall {{codeType}}{{message}}",
+  "zcfUnknownTrashError": "unknown trash error",
+  "zcfResourceTrashFailed": "Failed to move ZCF resource {{resource}} to trash: {{error}}",
+  "zcfConfigRemovalFailed": "Failed to remove ZCF config: {{error}}",
+  "zcfSettingsRemovalFailed": "Failed to remove ZCF settings: {{error}}",
+  "zcfClaudeConfigRemovalFailed": "Failed to remove ZCF Claude configuration: {{error}}",
+  "zcfClaudeMarkerRemovalFailed": "Failed to remove ZCF Claude marker: {{error}}",
+  "zcfClaudeMdRemovalFailed": "Failed to remove ZCF CLAUDE.md: {{error}}",
+  "zcfOutputStylesRemovalFailed": "Failed to remove ZCF output styles: {{error}}",
+  "zcfWorkflowRemovalFailed": "Failed to remove ZCF workflow artifacts: {{error}}",
+  "zcfSkillsRemovalFailed": "Failed to remove ZCF global skills: {{error}}",
+  "zcfLegacyConfigRemovalFailed": "Failed to remove legacy ZCF configs: {{error}}"
 }

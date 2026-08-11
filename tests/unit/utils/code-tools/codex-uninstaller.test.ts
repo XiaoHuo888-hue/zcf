@@ -132,28 +132,28 @@ describe('codexUninstaller', () => {
   })
 
   describe('removeSystemPrompt', () => {
-    it('should successfully remove system prompt file', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+    it('should preserve an unreadable user system prompt file', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath === CODEX_AGENTS_FILE)
 
       const result = await uninstaller.removeSystemPrompt()
 
       expect(mockPathExists).toHaveBeenCalledWith(CODEX_AGENTS_FILE)
-      expect(mockMoveToTrash).toHaveBeenCalledWith(CODEX_AGENTS_FILE)
+      expect(mockMoveToTrash).not.toHaveBeenCalled()
       expect(result.success).toBe(true)
-      expect(result.removed).toContain('AGENTS.md')
+      expect(result.removed).toEqual([])
     })
   })
 
   describe('removeWorkflow', () => {
-    it('should successfully remove workflow directory', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+    it('should preserve the workflow directory when its contents are not inspected', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath === CODEX_PROMPTS_DIR)
 
       const result = await uninstaller.removeWorkflow()
 
       expect(mockPathExists).toHaveBeenCalledWith(CODEX_PROMPTS_DIR)
-      expect(mockMoveToTrash).toHaveBeenCalledWith(CODEX_PROMPTS_DIR)
+      expect(mockMoveToTrash).not.toHaveBeenCalled()
       expect(result.success).toBe(true)
-      expect(result.removed).toContain('prompts/')
+      expect(result.removed).toEqual([])
     })
   })
 
