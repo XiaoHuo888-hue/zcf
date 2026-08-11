@@ -184,6 +184,28 @@ describe('claude-config', () => {
       })
     })
 
+    it('should not claim ownership of an existing canonical server without a marker', () => {
+      const existingConfig: ClaudeConfiguration = {
+        mcpServers: {
+          context7: {
+            type: 'stdio',
+            command: 'custom-context7',
+          },
+        },
+      }
+
+      const result = mergeMcpServers(existingConfig, {
+        context7: {
+          type: 'stdio',
+          command: 'npx',
+          args: ['-y', '@upstash/context7-mcp@latest'],
+          env: {},
+        },
+      })
+
+      expect(result.zcfManagedMcpServers).toBeUndefined()
+    })
+
     it('should fingerprint ZCF-managed Exa credentials', () => {
       const result = mergeMcpServers(null, {
         exa: {

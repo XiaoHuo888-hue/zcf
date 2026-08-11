@@ -37,16 +37,24 @@ export function mergeMcpServers(
     config.mcpServers = {}
   }
 
+  const existingMcpServerIds = new Set(Object.keys(config.mcpServers).map(id => id.toLowerCase()))
+
   // Merge new servers into existing config
   Object.assign(config.mcpServers, newServers)
 
   const managedMcpServers = { ...(config.zcfManagedMcpServers || {}) }
   for (const [id, server] of Object.entries(newServers)) {
-    if (!MCP_SERVICE_CONFIGS.some(service => service.id.toLowerCase() === id.toLowerCase()))
+    const normalizedId = id.toLowerCase()
+    if (!MCP_SERVICE_CONFIGS.some(service => service.id.toLowerCase() === normalizedId))
       continue
 
-    const apiKey = id.toLowerCase() === 'exa' ? server.env?.EXA_API_KEY : undefined
-    managedMcpServers[id.toLowerCase()] = typeof apiKey === 'string'
+    const alreadyManaged = Object.keys(managedMcpServers)
+      .some(managedId => managedId.toLowerCase() === normalizedId)
+    if (existingMcpServerIds.has(normalizedId) && !alreadyManaged)
+      continue
+
+    const apiKey = normalizedId === 'exa' ? server.env?.EXA_API_KEY : undefined
+    managedMcpServers[normalizedId] = typeof apiKey === 'string'
       ? hashConfigValue(apiKey)
       : 'managed'
   }

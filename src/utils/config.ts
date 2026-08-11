@@ -9,6 +9,7 @@ import inquirer from 'inquirer'
 import { dirname, join } from 'pathe'
 import { AI_OUTPUT_LANGUAGES, CLAUDE_DIR, CLAUDE_VSC_CONFIG_FILE, SETTINGS_FILE } from '../constants'
 import { ensureI18nInitialized, i18n } from '../i18n'
+// Usage: Manage Claude settings and record ownership of ZCF-managed entries.
 import {
   addCompletedOnboarding,
   markZcfPermissionEntries,
