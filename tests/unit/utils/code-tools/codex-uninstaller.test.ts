@@ -58,7 +58,21 @@ describe('codexUninstaller', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks()
-    mockI18nT.mockImplementation(((key: string) => `mocked_${key}`) as any)
+    mockI18nT.mockImplementation(((key: string, options?: Record<string, unknown>) => {
+      const error = String(options?.error || '')
+      const item = String(options?.item || '')
+      const messages: Record<string, string> = {
+        'codex:completeTrashFailed': `Failed to move ~/.codex/ to trash: ${error}`,
+        'codex:configRemovalFailed': `Failed to remove config: ${error}`,
+        'codex:apiConfigRemovalFailed': `Failed to remove API config: ${error}`,
+        'codex:mcpConfigRemovalFailed': `Failed to remove MCP config: ${error}`,
+        'codex:backupRemovalFailed': `Failed to remove backups: ${error}`,
+        'codex:completeUninstallFailed': `Complete uninstall failed: ${error}`,
+        'codex:customUninstallItemFailed': `Failed to execute ${item}: ${error}`,
+        'codex:unknownUninstallItem': `Unknown uninstall item: ${item}`,
+      }
+      return messages[key] || `mocked_${key}`
+    }) as any)
     mockMoveToTrash.mockResolvedValue([{ success: true, path: 'test' }])
     mockPathExists.mockResolvedValue(true as any)
     mockUninstallCodeTool.mockResolvedValue(true)

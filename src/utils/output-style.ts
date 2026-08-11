@@ -114,7 +114,8 @@ export function setGlobalDefaultOutputStyle(styleId: string): void {
   }
 
   writeJsonConfig(SETTINGS_FILE, updatedSettings)
-  markZcfSettingsField('outputStyle', styleId)
+  if (OUTPUT_STYLES.find(style => style.id === styleId)?.isCustom)
+    markZcfSettingsField('outputStyle', styleId)
 }
 
 export function clearGlobalOutputStyle(): void {

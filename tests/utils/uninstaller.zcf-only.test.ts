@@ -670,7 +670,7 @@ ZCF style content.\r
       ]))
     })
 
-    it('removes an owned built-in output style even when it has no style file', async () => {
+    it('preserves a built-in output style even when stale ownership metadata exists', async () => {
       mockPathExists.mockImplementation(async (filePath: string) => (
         filePath === '/home/user/.claude/settings.json' || filePath === '/home/user/.claude/config.json'
       ))
@@ -687,8 +687,8 @@ ZCF style content.\r
       const result = await new ZcfUninstaller().removeZcfSettings()
 
       expect(result.success).toBe(true)
-      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.claude/settings.json', {})
-      expect(result.removedConfigs).toContain('uninstall:zcfOutputStyleRemoved')
+      expect(mockWriteJsonConfig).not.toHaveBeenCalled()
+      expect(result.removedConfigs).not.toContain('uninstall:zcfOutputStyleRemoved')
     })
 
     it('removes a fingerprinted status line but preserves user additions', async () => {
@@ -976,9 +976,9 @@ disable-model-invocation: true
       expect(mockMoveToTrash).not.toHaveBeenCalled()
     })
 
-    it('removes legacy preference files and reports legacy cleanup errors', async () => {
+    it('removes marked legacy preference files and reports legacy cleanup errors', async () => {
       setPathExistsResult(true)
-      mockReadFileSync.mockReturnValue(JSON.stringify({ codeToolType: 'claude-code' }))
+      mockReadFileSync.mockReturnValue(JSON.stringify({ zcfManaged: true, codeToolType: 'claude-code' }))
       const successResult = await new ZcfUninstaller().removeLegacyZcfConfigs()
       expect(successResult.success).toBe(true)
       expect(successResult.removed).toContain('~/.claude/.zcf-config.json')
@@ -991,6 +991,17 @@ disable-model-invocation: true
       const errorResult = await new ZcfUninstaller().removeLegacyZcfConfigs()
       expect(errorResult.success).toBe(false)
       expect(errorResult.errors).toContain('uninstall:zcfLegacyConfigRemovalFailed')
+    })
+
+    it('preserves unmarked legacy preference files even when their shape matches ZCF', async () => {
+      setPathExistsResult(true)
+      mockReadFileSync.mockReturnValue(JSON.stringify({ codeToolType: 'claude-code', preferredLang: 'en' }))
+
+      const result = await new ZcfUninstaller().removeLegacyZcfConfigs()
+
+      expect(result.success).toBe(true)
+      expect(result.removed).toEqual([])
+      expect(mockMoveToTrash).not.toHaveBeenCalled()
     })
 
     it('preserves a legacy preference file that belongs to Codex', async () => {
@@ -1930,7 +1941,7 @@ disable-model-invocation: true
         if (String(filePath).endsWith('/config.toml')) {
           return '[general]\npreferredLang = "en"\n\n[claudeCode]\nprofiles = {}\n\n[codex]\nenabled = true\n'
         }
-        return JSON.stringify({ codeToolType: 'claude-code', profiles: { keep: {} } })
+        return JSON.stringify({ zcfManaged: true, codeToolType: 'claude-code', profiles: { keep: {} } })
       })
       const configResult = await new CodexUninstaller().removeZcfGlobalConfig()
       expect(configResult.success).toBe(true)
@@ -1942,11 +1953,19 @@ disable-model-invocation: true
       )
 
       mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('.zcf-config.json'))
-      mockReadFileSync.mockReturnValue(JSON.stringify({ codeToolType: 'codex' }))
+      mockReadFileSync.mockReturnValue(JSON.stringify({ zcfManaged: true, codeToolType: 'codex' }))
       mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
       const failedResult = await new CodexUninstaller().removeZcfGlobalConfig()
       expect(failedResult.success).toBe(false)
       expect(failedResult.warnings).toContain('codex:zcfResourceTrashFailed')
+
+      mockMoveToTrash.mockClear()
+      mockMoveToTrash.mockResolvedValue([{ success: true, path: 'test' }])
+      mockReadFileSync.mockReturnValue(JSON.stringify({ codeToolType: 'codex' }))
+      const preservedResult = await new CodexUninstaller().removeZcfGlobalConfig()
+      expect(preservedResult.success).toBe(true)
+      expect(preservedResult.removed).toEqual([])
+      expect(mockMoveToTrash).not.toHaveBeenCalled()
     })
 
     it('preserves a canonical skill directory linked by Claude Code', async () => {

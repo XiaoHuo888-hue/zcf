@@ -216,7 +216,7 @@ function getLegacyCodexSystemPromptBody(content: string): string | null {
 
 function isLegacyCodexOnlyJsonConfig(config: unknown): boolean {
   const record = asRecord(config)
-  if (!record || record.codeToolType !== 'codex')
+  if (!record || record.zcfManaged !== true || record.codeToolType !== 'codex')
     return false
 
   return !Object.prototype.hasOwnProperty.call(record, 'claudeCode')
@@ -600,7 +600,7 @@ export class CodexUninstaller {
       if (await pathExists(CODEX_CONFIG_FILE)) {
         const trashResult = await moveToTrash(CODEX_CONFIG_FILE)
         if (!trashResult[0]?.success) {
-          result.warnings.push(trashResult[0]?.error || 'Failed to move to trash')
+          result.warnings.push(trashResult[0]?.error || i18n.t('codex:trashMoveFailed'))
         }
         else {
           result.removed.push('config.toml')
@@ -613,7 +613,7 @@ export class CodexUninstaller {
       }
     }
     catch (error: unknown) {
-      result.errors.push(`Failed to remove config: ${getErrorMessage(error)}`)
+      result.errors.push(i18n.t('codex:configRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -635,7 +635,7 @@ export class CodexUninstaller {
       if (await pathExists(CODEX_AUTH_FILE)) {
         const trashResult = await moveToTrash(CODEX_AUTH_FILE)
         if (!trashResult[0]?.success) {
-          result.warnings.push(trashResult[0]?.error || 'Failed to move to trash')
+          result.warnings.push(trashResult[0]?.error || i18n.t('codex:trashMoveFailed'))
         }
         else {
           result.removed.push('auth.json')
@@ -648,7 +648,7 @@ export class CodexUninstaller {
       }
     }
     catch (error: unknown) {
-      result.errors.push(`Failed to remove auth: ${getErrorMessage(error)}`)
+      result.errors.push(i18n.t('codex:authRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -925,7 +925,7 @@ export class CodexUninstaller {
       }
     }
     catch (error: unknown) {
-      result.errors.push(`Failed to remove API config: ${getErrorMessage(error)}`)
+      result.errors.push(i18n.t('codex:apiConfigRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -947,7 +947,7 @@ export class CodexUninstaller {
       if (await pathExists(this.CODEX_BACKUP_DIR)) {
         const trashResult = await moveToTrash(this.CODEX_BACKUP_DIR)
         if (!trashResult[0]?.success) {
-          result.warnings.push(trashResult[0]?.error || 'Failed to move backup directory to trash')
+          result.warnings.push(trashResult[0]?.error || i18n.t('codex:backupTrashFailed'))
         }
         else {
           result.removed.push('backup/')
@@ -960,7 +960,7 @@ export class CodexUninstaller {
       }
     }
     catch (error: unknown) {
-      result.errors.push(`Failed to remove backups: ${getErrorMessage(error)}`)
+      result.errors.push(i18n.t('codex:backupRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -1023,7 +1023,7 @@ export class CodexUninstaller {
       }
     }
     catch (error: unknown) {
-      result.errors.push(`Failed to remove MCP config: ${getErrorMessage(error)}`)
+      result.errors.push(i18n.t('codex:mcpConfigRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -1248,7 +1248,9 @@ export class CodexUninstaller {
         const trashResult = await moveToTrash(CODEX_DIR)
         if (!trashResult[0]?.success) {
           result.success = false
-          result.warnings.push(`Failed to move ~/.codex/ to trash: ${trashResult[0]?.error || 'Unknown error'}`)
+          result.warnings.push(trashResult[0]?.error
+            ? i18n.t('codex:completeTrashFailed', { error: trashResult[0].error })
+            : i18n.t('codex:trashMoveFailed'))
         }
         else {
           result.removed.push('~/.codex/')
@@ -1269,7 +1271,7 @@ export class CodexUninstaller {
       result.success = result.success && cliUninstallResult.success
     }
     catch (error: unknown) {
-      result.errors.push(`Complete uninstall failed: ${getErrorMessage(error)}`)
+      result.errors.push(i18n.t('codex:completeUninstallFailed', { error: getErrorMessage(error) }))
       result.success = false
     }
 
@@ -1295,7 +1297,10 @@ export class CodexUninstaller {
           success: false,
           removed: [],
           removedConfigs: [],
-          errors: [`Failed to execute ${item}: ${getErrorMessage(error)}`],
+          errors: [i18n.t('codex:customUninstallItemFailed', {
+            item,
+            error: getErrorMessage(error),
+          })],
           warnings: [],
         })
       }
@@ -1351,7 +1356,7 @@ export class CodexUninstaller {
           success: false,
           removed: [],
           removedConfigs: [],
-          errors: [`Unknown uninstall item: ${item}`],
+          errors: [i18n.t('codex:unknownUninstallItem', { item })],
           warnings: [],
         }
     }

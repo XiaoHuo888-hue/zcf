@@ -35,8 +35,33 @@ const mockOs = vi.hoisted(() => ({
 
 const mockI18n = vi.hoisted(() => ({
   i18n: {
-    t: vi.fn((key: string) => {
+    t: vi.fn((key: string, options?: Record<string, unknown>) => {
       const parts = key.split(':')
+      const error = String(options?.error || '')
+      const resource = String(options?.resource || '')
+      const item = String(options?.item || '')
+      const packageName = String(options?.package || '')
+      const messages: Record<string, string> = {
+        'uninstall:trashMoveFailed': 'Failed to move to trash',
+        'uninstall:resourceTrashFailed': `Failed to move ${resource} to trash: ${error}`,
+        'uninstall:resourceRemovalFailed': `Failed to remove ${resource}: ${error}`,
+        'uninstall:packageRemovalFailed': `Failed to uninstall ${packageName}: ${error}`,
+        'uninstall:outputStylesRemovalFailed': `Failed to remove output styles: ${error}`,
+        'uninstall:customSkillsRemovalFailed': `Failed to remove custom skills: ${error}`,
+        'uninstall:customAgentsRemovalFailed': `Failed to remove custom agents: ${error}`,
+        'uninstall:claudeMdRemovalFailed': `Failed to remove CLAUDE.md: ${error}`,
+        'uninstall:permissionsEnvsRemovalFailed': `Failed to remove permissions and envs: ${error}`,
+        'uninstall:mcpsRemovalFailed': `Failed to remove MCP servers: ${error}`,
+        'uninstall:ccrPackageRemovalFailed': `Failed to uninstall CCR package: ${error}`,
+        'uninstall:ccrRemovalFailed': `Failed to uninstall CCR: ${error}`,
+        'uninstall:cclineRemovalFailed': `Failed to uninstall CCometixLine: ${error}`,
+        'uninstall:backupsRemovalFailed': `Failed to remove backups: ${error}`,
+        'uninstall:completeUninstallFailed': `Complete uninstall failed: ${error}`,
+        'uninstall:customUninstallItemFailed': `Failed to execute ${item}: ${error}`,
+        'uninstall:unknownUninstallItem': `Unknown uninstall item: ${item}`,
+      }
+      if (messages[key])
+        return messages[key]
       return parts[parts.length - 1]
     }),
     init: vi.fn(),
