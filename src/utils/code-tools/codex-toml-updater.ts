@@ -362,6 +362,13 @@ export function upsertCodexMcpService(serviceId: string, service: CodexMcpServic
 
   let content = readFile(CODEX_CONFIG_FILE) || ''
   const basePath = `mcp_servers.${serviceId}`
+  const existingSection = getMcpSectionBounds(content, serviceId)
+  const existingLines = existingSection ? content.split('\n').slice(existingSection.start, existingSection.end) : []
+  const markerPattern = new RegExp(
+    `^${escapeRegex(ZCF_MCP_MARKER_PREFIX)}\\s*${escapeRegex(serviceId)}(?:\\s+[a-f0-9]{64})?\\s*$`,
+    'i',
+  )
+  const hasZcfMarker = existingLines.some(line => markerPattern.test(line.trim()))
 
   // Check if this is an existing service with 'url' field (SSE protocol)
   // If so, we should NOT add command/args fields
@@ -391,7 +398,11 @@ export function upsertCodexMcpService(serviceId: string, service: CodexMcpServic
     }
   }
 
-  content = ensureZcfMcpMarker(content, serviceId, service)
+  // Existing unmarked services are user-owned, even when ZCF updates their
+  // managed fields. Only new sections or previously marked sections may be
+  // claimed for ZCF-only cleanup.
+  if (!existingSection || hasZcfMarker)
+    content = ensureZcfMcpMarker(content, serviceId, service)
   writeFile(CODEX_CONFIG_FILE, content)
 }
 

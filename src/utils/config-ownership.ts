@@ -116,6 +116,15 @@ export function isZcfResourceContent(content: string): boolean {
   return marker[1].toLowerCase() === hashConfigValue(body)
 }
 
+/** Match a markerless artifact against an immutable legacy template snapshot. */
+export function isLegacyZcfResourceContent(content: string, fingerprints: readonly string[]): boolean {
+  if (isZcfResourceContent(content))
+    return false
+
+  const normalizedContent = content.replace(/\r\n?/g, '\n').trimEnd()
+  return fingerprints.includes(hashConfigValue(normalizedContent))
+}
+
 export function createConfigValueHashes(values: Record<string, unknown>): Record<string, string> {
   return Object.fromEntries(
     Object.entries(values)

@@ -9,8 +9,13 @@ import inquirer from 'inquirer'
 import { dirname, join } from 'pathe'
 import { AI_OUTPUT_LANGUAGES, CLAUDE_DIR, CLAUDE_VSC_CONFIG_FILE, SETTINGS_FILE } from '../constants'
 import { ensureI18nInitialized, i18n } from '../i18n'
-import { addCompletedOnboarding, setPrimaryApiKey } from './claude-config'
-import { markZcfLanguageDirective } from './config-ownership'
+import {
+  addCompletedOnboarding,
+  markZcfPermissionEntries,
+  markZcfSettingsField,
+  setPrimaryApiKey,
+} from './claude-config'
+import { hashConfigValue, markZcfLanguageDirective } from './config-ownership'
 import { clearModelEnv, MODEL_ENV_KEYS } from './config.model-keys'
 import {
   copyDir,
@@ -22,6 +27,10 @@ import {
 import { readJsonConfig, writeJsonConfig } from './json-config'
 import { deepMerge } from './object-utils'
 import { mergeAndCleanPermissions } from './permission-cleaner'
+
+function markSettingsValue(value: unknown): string {
+  return hashConfigValue(JSON.stringify(value) ?? '')
+}
 
 export type { ApiConfig } from '../types/config'
 
@@ -93,7 +102,8 @@ export function configureApi(apiConfig: ApiConfig | null): ApiConfig | null {
     return null
 
   // Get default configuration from template
-  let settings = getDefaultSettings()
+  const templateSettings = getDefaultSettings()
+  let settings = templateSettings
 
   // Merge with existing user configuration if available
   const existingSettings = readJsonConfig<ClaudeSettings>(SETTINGS_FILE)
@@ -130,6 +140,23 @@ export function configureApi(apiConfig: ApiConfig | null): ApiConfig | null {
   }
 
   writeJsonConfig(SETTINGS_FILE, settings)
+
+  // The template is merged into the user's settings during API setup. Record
+  // only fields and permission entries that were absent beforehand so a later
+  // ZCF-only uninstall cannot remove user-owned values.
+  for (const field of ['includeCoAuthoredBy', 'hooks'] as const) {
+    if (!Object.prototype.hasOwnProperty.call(existingSettings || {}, field)
+      && Object.prototype.hasOwnProperty.call(settings, field)) {
+      markZcfSettingsField(field, settings[field])
+    }
+  }
+  const templateAllow = Array.isArray(templateSettings.permissions?.allow)
+    ? templateSettings.permissions.allow
+    : []
+  const existingAllow = Array.isArray(existingSettings?.permissions?.allow)
+    ? existingSettings.permissions.allow
+    : []
+  markZcfPermissionEntries(templateAllow.filter(permission => !existingAllow.includes(permission)))
 
   // Set primaryApiKey for third-party API (Claude Code 2.0 requirement)
   if (apiConfig.authType) {
@@ -267,6 +294,14 @@ export function mergeSettingsFile(templatePath: string, targetPath: string): voi
     // If target doesn't exist, just copy template
     if (!exists(targetPath)) {
       writeJsonConfig(targetPath, templateSettings)
+      for (const field of ['includeCoAuthoredBy', 'hooks'] as const) {
+        if (Object.prototype.hasOwnProperty.call(templateSettings, field))
+          markZcfSettingsField(field, templateSettings[field])
+      }
+      const templateAllow = Array.isArray(templateSettings.permissions?.allow)
+        ? templateSettings.permissions.allow
+        : []
+      markZcfPermissionEntries(templateAllow)
       return
     }
 
@@ -298,6 +333,20 @@ export function mergeSettingsFile(templatePath: string, targetPath: string): voi
 
     // Write merged settings
     writeJsonConfig(targetPath, mergedSettings)
+
+    for (const field of ['includeCoAuthoredBy', 'hooks'] as const) {
+      if (!Object.prototype.hasOwnProperty.call(existingSettings, field)
+        && Object.prototype.hasOwnProperty.call(mergedSettings, field)) {
+        markZcfSettingsField(field, mergedSettings[field])
+      }
+    }
+    const templateAllow = Array.isArray(templateSettings.permissions?.allow)
+      ? templateSettings.permissions.allow
+      : []
+    const existingAllow = Array.isArray(existingSettings.permissions?.allow)
+      ? existingSettings.permissions.allow
+      : []
+    markZcfPermissionEntries(templateAllow.filter(permission => !existingAllow.includes(permission)))
   }
   catch (error) {
     console.error('Failed to merge settings', error)
@@ -425,19 +474,27 @@ export function switchToOfficialLogin(): boolean {
       primaryApiKey?: string
       zcfManagedEnvHashes?: Record<string, string>
       zcfManagedSettingsFields?: string[]
+      zcfManagedSettingsHashes?: Record<string, string>
     }>(CLAUDE_VSC_CONFIG_FILE)
     if (vscConfig) {
       if (vscConfig.primaryApiKey === 'zcf') {
         const managedSettingsFields = new Set(vscConfig.zcfManagedSettingsFields || [])
+        const managedSettingsHashes = { ...(vscConfig.zcfManagedSettingsHashes || {}) }
         if (settings.includeCoAuthoredBy === false)
           managedSettingsFields.add('includeCoAuthoredBy')
+        if (settings.includeCoAuthoredBy === false)
+          managedSettingsHashes.includeCoAuthoredBy = markSettingsValue(settings.includeCoAuthoredBy)
 
         const hooks = settings.hooks
         if (hooks && typeof hooks === 'object' && !Array.isArray(hooks) && Object.keys(hooks).length === 0)
           managedSettingsFields.add('hooks')
+        if (hooks && typeof hooks === 'object' && !Array.isArray(hooks) && Object.keys(hooks).length === 0)
+          managedSettingsHashes.hooks = markSettingsValue(hooks)
 
         if (managedSettingsFields.size > 0)
           vscConfig.zcfManagedSettingsFields = [...managedSettingsFields]
+        if (Object.keys(managedSettingsHashes).length > 0)
+          vscConfig.zcfManagedSettingsHashes = managedSettingsHashes
       }
       delete vscConfig.primaryApiKey
       delete vscConfig.zcfManagedEnvHashes

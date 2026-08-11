@@ -8,6 +8,7 @@ import {
   fixWindowsMcpConfig,
   getMcpConfigPath,
   manageApiKeyApproval,
+  markZcfPermissionEntries,
   markZcfSettingsField,
   mergeMcpServers,
   readMcpConfig,
@@ -698,6 +699,22 @@ describe('claude-config', () => {
           hooks: 'existing-hash',
           statusLine: hashConfigValue(JSON.stringify(statusLine)),
         },
+      })
+    })
+  })
+
+  describe('markZcfPermissionEntries', () => {
+    it('records permission ownership without duplicating existing entries', () => {
+      mockJsonConfig.readJsonConfig.mockReturnValue({
+        zcfManagedSettingsFields: ['hooks'],
+        zcfManagedPermissionEntries: ['Bash'],
+      })
+
+      markZcfPermissionEntries(['Bash', 'Read'])
+
+      expect(mockJsonConfig.writeJsonConfig).toHaveBeenCalledWith('/test/.claude/config.json', {
+        zcfManagedSettingsFields: ['hooks', 'permissions'],
+        zcfManagedPermissionEntries: ['Bash', 'Read'],
       })
     })
   })

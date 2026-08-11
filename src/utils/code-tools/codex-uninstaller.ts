@@ -26,6 +26,7 @@ import { i18n } from '../../i18n'
 import {
   getZcfSystemPromptContent,
   hashConfigValue,
+  isLegacyZcfResourceContent,
   isZcfResourceContent,
   isZcfSystemPromptContent,
   stripZcfLanguageDirective,
@@ -96,6 +97,56 @@ const ZCF_LEGACY_PROMPT_FILES = [
   'git-worktree.md',
   'bmad-init.md',
 ] as const
+
+const LEGACY_CODEX_PROMPT_FINGERPRINTS: Record<string, string[]> = {
+  'init-project.md': [
+    '535397d4ad6da0c73d4876bf97cab90aaae4d8a47e0cdaed06836e5cc4ba5f3d',
+    'c971108844058e54060ebe6ef8ff8ba6c94e61f8e5379a56d1555e9e4e815131',
+  ],
+  'feat.md': [
+    '9345f31f53cd82b1b46894b7d8d4493e5b7e16ffa6e89c182c7e7ee5991ca93e',
+    '2119683d987fa6e25b95fe5031f71cc26a1e6d3560378ded1bf879f2585bb33f',
+  ],
+  'workflow.md': [
+    '9349574e43ad8e2b13328a688f4f11ae5996358726267aecfac886783c379431',
+    '495896b6c91615842062712ef69943ebb4ee92e3cc5f1d473c9501fcffc7a9f6',
+  ],
+  'bmad-init.md': [
+    'a2f97a74e9cc17ee25bdbfef7d4fe031f96fa984a386bbfe237e43c97e6b6c81',
+    '4132c455213be59b066e29cede53810aefcc1554f7d38cb87d06838c2f25e3db',
+  ],
+  'git-commit.md': [
+    '97a543415d459de4f4fa3ac849626d160f7ec7d71ba94002ac36de0606163872',
+    '66af163db6f768dc2087c638cd9491612d183af13ead3543afc1fde7ad38c994',
+  ],
+  'git-rollback.md': [
+    'c30c43a3ff9962153ecdf09580a294971d373188f489e5f628396cb07b556036',
+    'e6cb03064edec52007204d7e10a8a75287d77877408773481d2316d35de7419d',
+  ],
+  'git-cleanbranches.md': [
+    '74797f9b48fb109c33e975df93ddac594796305ad386a6a1134dbcc4fd797dd1',
+    '86b3780ce6e36d7adf4b96f76cb99d0a5b18dd6efba352825b183aed63cc9ef6',
+  ],
+  'git-clean-branches.md': [
+    '74797f9b48fb109c33e975df93ddac594796305ad386a6a1134dbcc4fd797dd1',
+    '86b3780ce6e36d7adf4b96f76cb99d0a5b18dd6efba352825b183aed63cc9ef6',
+  ],
+  'git-worktree.md': [
+    'bc3f3987d3221d3da5bae7adaa15a974f1c1127570af7218f18373aa741b03d2',
+    '96dd8c900f42bc727634362acbefae62687a5e668cc03a55eee508ad0c0ddfdd',
+  ],
+}
+
+const LEGACY_CODEX_SKILL_FINGERPRINTS: Record<string, string[]> = {
+  'init-project': ['fe1820493a288ebcfc6d32b4c405ee4c745aa4d88c2aa42139206a32ca747044', '81057af0a609a216dbeffbca9b773e744d4dc614c50c0dbb27a8eaad7df79548'],
+  'workflow': ['62b0f57c8a69dd3c5d35a4703694dd5b817994ab19e55fb7206b0501ba9bdc6f', '83263da649d5f3c2a2f45291da707ba12adb1e7fff9185ad9efc978bd6db4bb9'],
+  'feat': ['5e5ad8b61d0e35438f4d3f657168e03ee299e88840cc16e9b0d3aae000da3408', '0ea5488205603801e3768f39d4655da757d02465367da10053b52f79eab1e2e9'],
+  'git-commit': ['dad91bef51bc24d9290d79ef69657ae9d7e489ce84bb655841f8f778fcafac9c', '4a95b86c83f4d2bb3b6618cbd30220b5d1e62496010ddaa4855f0901addfbde4'],
+  'git-rollback': ['4dc78b75feb78fd97a9db3d009c5b51c2ec64900ada19abcc93b74fb8d59b7db', 'acaf37b96577ec104b2fcacd962f1368ce54a3c8bb9dae85469779c0453034fb'],
+  'git-clean-branches': ['c6b9c9ddf120af2c3aebf06ced3729604b7d57f24a606ad0afb16f8e0e10e183', '33b7a501b3c697cbc13d60fc16a2ed43403b2a50b7f20f78e4683e80dd38c23e'],
+  'git-worktree': ['c1fc758330ec4fbbac5aa08d1b9c8a0dc26df7dcbe63bd3315c3100b9b51e77a', '97383f55c431321c45f543c9c8470329e93789164de5ab6013c543c1834ae539'],
+  'bmad-init': ['d1f0c99deb1c779e54943643f3d55dd38a57ddfc788edeee2b953dbeb6740e08', '075253f5484f859f71d4c9af37eda901ea7d47cd894fe1ea85bf781453d41b46'],
+}
 
 const ZCF_PROVIDER_HEADER = /^#\s*---\s*model provider added by ZCF\s*---\s*$/i
 const ZCF_MCP_HEADER = /^#\s*---\s*MCP servers added by ZCF\s*---\s*$/i
@@ -208,6 +259,7 @@ interface ZcfCodexConfigCleanup {
   providerIds: string[]
   authKeys: string[]
   credentialHashes: string[]
+  legacyAuthKeys: string[]
   removedApiConfig: boolean
   removedMcpConfig: boolean
 }
@@ -320,6 +372,142 @@ function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
   })
 }
 
+function isLegacyZcfMcpSection(sectionName: string, body: string[]): boolean {
+  const serverId = sectionName.slice('mcp_servers.'.length).toLowerCase()
+  if (!ZCF_MCP_SERVER_IDS.has(serverId))
+    return false
+
+  try {
+    const parsed = parseToml<Record<string, unknown>>(`[${sectionName}]\n${body.join('\n')}`)
+    const mcpServers = asRecord(parsed.mcp_servers)
+    const candidate = mcpServers
+      ? asRecord(Object.entries(mcpServers).find(([id]) => id.toLowerCase() === serverId)?.[1])
+      : null
+    const service = MCP_SERVICE_CONFIGS.find(config => config.id.toLowerCase() === serverId)
+    if (!candidate || !service)
+      return false
+
+    const allowedKeys = new Set(['command', 'args', 'env', 'url', 'startup_timeout_sec'])
+    if (Object.keys(candidate).some(key => !allowedKeys.has(key))
+      || (candidate.startup_timeout_sec !== undefined && candidate.startup_timeout_sec !== 30)) {
+      return false
+    }
+
+    if (service.config.url) {
+      if (candidate.url === service.config.url
+        && Object.keys(candidate).every(key => key === 'url' || key === 'startup_timeout_sec')) {
+        return true
+      }
+
+      // DeepWiki's earliest generated config used a command-shaped entry
+      // despite the current template using a URL.
+      return serverId === 'mcp-deepwiki'
+        && candidate.command === serverId
+        && candidate.url === undefined
+        && (Array.isArray(candidate.args) ? candidate.args.length === 0 : candidate.args === undefined)
+        && Object.keys(asRecord(candidate.env) || {}).length === 0
+    }
+
+    if (typeof service.config.command !== 'string' || typeof candidate.command !== 'string')
+      return false
+    const expectedArgs = (service.config.args || []).map(String)
+    if (serverId === 'serena') {
+      const contextIndex = expectedArgs.indexOf('--context')
+      if (contextIndex >= 0 && contextIndex + 1 < expectedArgs.length)
+        expectedArgs[contextIndex + 1] = 'codex'
+    }
+    const candidateArgs = Array.isArray(candidate.args) ? candidate.args.map(String) : []
+    const expectedCandidateArgs = candidate.command === service.config.command
+      ? expectedArgs
+      : candidate.command === 'cmd'
+        ? ['/c', service.config.command, ...expectedArgs]
+        : null
+    if (!expectedCandidateArgs
+      || candidateArgs.length !== expectedCandidateArgs.length
+      || !expectedCandidateArgs.every((arg, index) => candidateArgs[index] === arg)) {
+      return false
+    }
+
+    const expectedEnv = service.config.env || {}
+    const candidateEnv = asRecord(candidate.env) || {}
+    const allowedEnvKeys = new Set([...Object.keys(expectedEnv), 'SYSTEMROOT'])
+    return Object.keys(candidateEnv).every(key => allowedEnvKeys.has(key))
+      && Object.keys(expectedEnv).every(key => Object.prototype.hasOwnProperty.call(candidateEnv, key))
+      && Object.entries(expectedEnv).every(([key, value]) => {
+        // Legacy Exa entries have no credential fingerprint; the old ZCF
+        // header is the ownership evidence for that exact section shape.
+        if (serverId === 'exa' && key === 'EXA_API_KEY')
+          return typeof candidateEnv[key] === 'string'
+        return candidateEnv[key] === value
+      })
+  }
+  catch {
+    return false
+  }
+}
+
+function isLegacyZcfProviderSection(sectionName: string, body: string[]): boolean {
+  try {
+    const parsed = parseToml<Record<string, unknown>>(`[${sectionName}]\n${body.join('\n')}`)
+    const providers = asRecord(parsed.model_providers)
+    const providerId = sectionName.slice('model_providers.'.length)
+    const provider = providers ? asRecord(providers[providerId]) : null
+    if (!provider)
+      return false
+    const allowedKeys = new Set(['name', 'base_url', 'wire_api', 'temp_env_key', 'env_key', 'requires_openai_auth', 'model'])
+    const requiredKeys = ['name', 'base_url', 'wire_api', 'requires_openai_auth']
+    return Object.keys(provider).every(key => allowedKeys.has(key))
+      && requiredKeys.every(key => Object.prototype.hasOwnProperty.call(provider, key))
+      && typeof provider.name === 'string'
+      && typeof provider.base_url === 'string'
+      && typeof provider.wire_api === 'string'
+      && (typeof provider.temp_env_key === 'string' || typeof provider.env_key === 'string')
+      && typeof provider.requires_openai_auth === 'boolean'
+  }
+  catch {
+    return false
+  }
+}
+
+function getLegacyZcfSections(lines: string[]): Map<string, 'api' | 'mcp'> {
+  const sections = new Map<string, 'api' | 'mcp'>()
+  let activeHeader: 'api' | 'mcp' | null = null
+
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (ZCF_PROVIDER_HEADER.test(trimmed)) {
+      activeHeader = 'api'
+      continue
+    }
+    if (ZCF_MCP_HEADER.test(trimmed)) {
+      activeHeader = 'mcp'
+      continue
+    }
+    const sectionMatch = trimmed.match(/^\[([^\]]+)\]/)
+    if (!sectionMatch)
+      continue
+
+    const sectionName = sectionMatch[1]
+    if (activeHeader === 'api' && sectionName.startsWith('model_providers.')) {
+      sections.set(sectionName, 'api')
+      continue
+    }
+    if (activeHeader === 'mcp' && sectionName.startsWith('mcp_servers.')) {
+      sections.set(sectionName, 'mcp')
+      continue
+    }
+    activeHeader = null
+  }
+
+  return sections
+}
+
+function extractProviderAuthKeys(body: string[]): string[] {
+  return body
+    .map(line => line.trim().match(/^(?:temp_env_key|env_key)\s*=\s*["']([^"']+)["']/)?.[1])
+    .filter((value): value is string => typeof value === 'string')
+}
+
 function isZcfLegacyPrompt(fileName: string, content: string): boolean {
   return /zcf:workflow/i.test(content)
     || /structured six[- ]phase workflow/i.test(content)
@@ -327,6 +515,10 @@ function isZcfLegacyPrompt(fileName: string, content: string): boolean {
     || (/\$ARGUMENTS/.test(content) && /##\s+Core Workflow/i.test(content))
     || (fileName === 'init-project.md' && /get-current-datetime|init-architect|module-level.*CLAUDE\.md/i.test(content))
     || (fileName === 'bmad-init.md' && /#\s+\/bmad-init Command|bmad-method/i.test(content))
+}
+
+function isLegacyZcfPrompt(fileName: string, content: string): boolean {
+  return isLegacyZcfResourceContent(content, LEGACY_CODEX_PROMPT_FINGERPRINTS[fileName.toLowerCase()] || [])
 }
 
 /**
@@ -338,6 +530,7 @@ function isZcfLegacyPrompt(fileName: string, content: string): boolean {
 function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
   const lines = content.split('\n')
   const sections = getSectionBodies(lines)
+  const legacySections = getLegacyZcfSections(lines)
   const removableProviderIds = new Set(
     [...sections.entries()]
       .filter(([section, body]) => {
@@ -349,14 +542,28 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       })
       .map(([section]) => section.slice('model_providers.'.length).toLowerCase()),
   )
+  const legacyProviderIds = new Set(
+    [...legacySections.entries()]
+      .filter(([section, kind]) => kind === 'api'
+        && section.startsWith('model_providers.')
+        && isLegacyZcfProviderSection(section, sections.get(section) || []))
+      .map(([section]) => section.slice('model_providers.'.length).toLowerCase()),
+  )
   const knownMcpSections = new Set(
     [...sections.entries()]
       .filter(([section, body]) => section.startsWith('mcp_servers.') && isKnownZcfMcpSection(section, body))
       .map(([section]) => section),
   )
+  for (const [section, kind] of legacySections) {
+    if (kind === 'mcp' && section.startsWith('mcp_servers.')
+      && isLegacyZcfMcpSection(section, sections.get(section) || [])) {
+      knownMcpSections.add(section)
+    }
+  }
   const providerIds: string[] = []
   const authKeys: string[] = []
   const credentialHashes: string[] = []
+  const legacyAuthKeys: string[] = []
   const output: string[] = []
 
   let skippedSection: 'api' | 'mcp' | null = null
@@ -388,7 +595,7 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       const providerId = isProviderSection ? currentSection.slice('model_providers.'.length) : ''
 
       const removeProvider = isProviderSection
-        && removableProviderIds.has(providerId.toLowerCase())
+        && (removableProviderIds.has(providerId.toLowerCase()) || legacyProviderIds.has(providerId.toLowerCase()))
       const removeMcp = isMcpSection && knownMcpSections.has(currentSection)
 
       if (removeProvider) {
@@ -397,6 +604,8 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
         const providerMarkerHash = getZcfProviderMarkerHash(sections.get(currentSection) || [], providerId)
         if (providerMarkerHash)
           credentialHashes.push(providerMarkerHash)
+        if (legacyProviderIds.has(providerId.toLowerCase()))
+          legacyAuthKeys.push(...extractProviderAuthKeys(sections.get(currentSection) || []))
         removedApiConfig = true
         continue
       }
@@ -423,7 +632,8 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       const modelProviderMatch = trimmed.match(/^#?\s*model_provider\s*=\s*["']([^"']+)["']/)
       if (modelProviderMatch) {
         const providerId = modelProviderMatch[1]
-        if (isZcfTopLevelFieldOwned(lines, 'model_provider', providerId)) {
+        if (isZcfTopLevelFieldOwned(lines, 'model_provider', providerId)
+          || legacyProviderIds.has(providerId.toLowerCase())) {
           providerIds.push(providerId)
           removedApiConfig = true
           continue
@@ -445,6 +655,7 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
     providerIds: [...new Set(providerIds)],
     authKeys: [...new Set(authKeys)],
     credentialHashes: [...new Set(credentialHashes)],
+    legacyAuthKeys: [...new Set(legacyAuthKeys)],
     removedApiConfig,
     removedMcpConfig,
   }
@@ -669,8 +880,13 @@ export class CodexUninstaller {
             continue
 
           const content = readTextFile(promptPath)
-          if (!content || !isZcfLegacyPrompt(fileName, content) || !isZcfResourceContent(content))
+          const markedPrompt = content !== null
+            && isZcfResourceContent(content)
+            && isZcfLegacyPrompt(fileName, content)
+          const legacyPrompt = content !== null && isLegacyZcfPrompt(fileName, content)
+          if (!markedPrompt && !legacyPrompt) {
             continue
+          }
 
           const trashResult = await moveToTrash(promptPath)
           if (!trashResult[0]?.success) {
@@ -933,6 +1149,7 @@ export class CodexUninstaller {
       if (cleanup.removedApiConfig && await pathExists(CODEX_AUTH_FILE)) {
         const auth = readJsonConfig<Record<string, unknown>>(CODEX_AUTH_FILE) || {}
         const authKeys = new Set([...cleanup.authKeys, ...cleanup.providerIds])
+        const legacyAuthKeys = new Set(cleanup.legacyAuthKeys)
         const credentialHashes = new Set(cleanup.credentialHashes)
         const removedCredentialHashes = new Set<string>()
         let authModified = false
@@ -941,10 +1158,13 @@ export class CodexUninstaller {
           if (!Object.prototype.hasOwnProperty.call(auth, key))
             continue
           const value = auth[key]
-          if (typeof value !== 'string' || !credentialHashes.has(hashConfigValue(value)))
+          if (!legacyAuthKeys.has(key)
+            && (typeof value !== 'string' || !credentialHashes.has(hashConfigValue(value)))) {
             continue
+          }
           delete auth[key]
-          removedCredentialHashes.add(hashConfigValue(value))
+          if (typeof value === 'string')
+            removedCredentialHashes.add(hashConfigValue(value))
           authModified = true
         }
 
@@ -991,8 +1211,10 @@ export class CodexUninstaller {
         if (!(await pathExists(skillFile)))
           continue
         const skillContent = readTextFile(skillFile)
-        if (!skillContent || !isZcfSkillContent(skillName, skillContent))
+        if (!skillContent || (!isZcfSkillContent(skillName, skillContent)
+          && !isLegacyZcfResourceContent(skillContent, LEGACY_CODEX_SKILL_FINGERPRINTS[skillName] || []))) {
           continue
+        }
 
         const entries = readdirSync(skillPath)
         if (entries.some(entry => entry !== 'SKILL.md'))

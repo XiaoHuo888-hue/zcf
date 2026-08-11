@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'pathe'
 import { exec } from 'tinyexec'
 import { CLAUDE_DIR, SETTINGS_FILE } from '../constants.js'
-import { markZcfSettingsField } from './claude-config.js'
+import { markZcfPermissionEntries, markZcfSettingsField } from './claude-config.js'
 import { ensureDir } from './fs-operations.js'
 import { mergeAndCleanPermissions } from './permission-cleaner.js'
 import { getPlatform } from './platform.js'
@@ -56,6 +56,12 @@ export async function importRecommendedEnv(): Promise<void> {
 export async function importRecommendedPermissions(): Promise<void> {
   const templateSettings = getTemplateSettings()
   const currentSettings = loadCurrentSettings()
+  const existingAllow = Array.isArray(currentSettings.permissions?.allow)
+    ? currentSettings.permissions.allow
+    : []
+  const templateAllow = Array.isArray(templateSettings.permissions?.allow)
+    ? templateSettings.permissions.allow
+    : []
 
   // Merge permissions with cleanup
   if (templateSettings.permissions && templateSettings.permissions.allow) {
@@ -73,6 +79,7 @@ export async function importRecommendedPermissions(): Promise<void> {
 
   saveSettings(currentSettings)
   markZcfSettingsField('permissions')
+  markZcfPermissionEntries(templateAllow.filter((permission: string) => !existingAllow.includes(permission)))
 }
 
 // Open settings.json in system editor

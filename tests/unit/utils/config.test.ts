@@ -17,7 +17,7 @@ import {
   updateCustomModel,
   updateDefaultModel,
 } from '../../../src/utils/config'
-import { markZcfLanguageDirective } from '../../../src/utils/config-ownership'
+import { hashConfigValue, markZcfLanguageDirective } from '../../../src/utils/config-ownership'
 import * as fsOps from '../../../src/utils/fs-operations'
 import * as jsonConfig from '../../../src/utils/json-config'
 import * as permissionCleaner from '../../../src/utils/permission-cleaner'
@@ -821,8 +821,12 @@ describe('config utilities', () => {
 
       switchToOfficialLogin()
 
-      expect(jsonConfig.writeJsonConfig).toHaveBeenCalledWith(CLAUDE_VSC_CONFIG_FILE, {
+      expect(jsonConfig.writeJsonConfig).toHaveBeenLastCalledWith(CLAUDE_VSC_CONFIG_FILE, {
         zcfManagedSettingsFields: ['includeCoAuthoredBy', 'hooks'],
+        zcfManagedSettingsHashes: {
+          includeCoAuthoredBy: hashConfigValue(JSON.stringify(false)),
+          hooks: hashConfigValue(JSON.stringify({})),
+        },
       })
     })
 

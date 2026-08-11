@@ -15,6 +15,7 @@ import { i18n } from '../i18n'
 // Usage: Match sensitive values to ZCF ownership fingerprints during cleanup.
 import {
   hashConfigValue,
+  isLegacyZcfResourceContent,
   isZcfLanguageDirectiveContent,
   isZcfResourceContent,
   stripZcfLanguageDirective,
@@ -80,41 +81,6 @@ const ZCF_OUTPUT_STYLE_NAMES = [
   'rem-engineer',
 ] as const
 
-const ZCF_PERMISSION_ALLOW = [
-  'Bash',
-  'Edit',
-  'Glob',
-  'Grep',
-  'KillShell',
-  'LS',
-  'LSP',
-  'MultiEdit',
-  'NotebookEdit',
-  'NotebookRead',
-  'Read',
-  'Skill',
-  'Task',
-  'TaskCreate',
-  'TaskGet',
-  'TaskList',
-  'TaskOutput',
-  'TaskStop',
-  'TaskUpdate',
-  'TodoWrite',
-  'ToolSearch',
-  'WebFetch',
-  'WebSearch',
-  'Write',
-  'mcp__ide',
-  'mcp__exa',
-  'mcp__context7',
-  'mcp__mcp-deepwiki',
-  'mcp__Playwright',
-  'mcp__spec-workflow',
-  'mcp__open-websearch',
-  'mcp__serena',
-] as const
-
 const ZCF_LEGACY_WORKFLOW_FILES = [
   'init-project.md',
   'workflow.md',
@@ -133,6 +99,101 @@ const ZCF_LEGACY_AGENT_FILES = [
   'planner.md',
   'ui-ux-designer.md',
 ] as const
+
+// Hashes of the markerless workflow templates shipped before ownership
+// markers were introduced. Exact snapshots let compatibility cleanup remove
+// old ZCF files while retaining files that users edited or extended.
+const LEGACY_ZCF_RESOURCE_FINGERPRINTS: Record<string, string[]> = {
+  'init-project.md': [
+    '535397d4ad6da0c73d4876bf97cab90aaae4d8a47e0cdaed06836e5cc4ba5f3d',
+    'c971108844058e54060ebe6ef8ff8ba6c94e61f8e5379a56d1555e9e4e815131',
+  ],
+  'feat.md': [
+    '9345f31f53cd82b1b46894b7d8d4493e5b7e16ffa6e89c182c7e7ee5991ca93e',
+    '2119683d987fa6e25b95fe5031f71cc26a1e6d3560378ded1bf879f2585bb33f',
+  ],
+  'workflow.md': [
+    '31c0265025738b16bacae15c23bee8866fdd4faf2e2d03c3440f2fc88d96817e',
+    'da02202c38dd46725743c772b7847ee1410b6f2abc1c8f150760d8a59f9496a8',
+  ],
+  'bmad-init.md': [
+    'a2f97a74e9cc17ee25bdbfef7d4fe031f96fa984a386bbfe237e43c97e6b6c81',
+    '4132c455213be59b066e29cede53810aefcc1554f7d38cb87d06838c2f25e3db',
+  ],
+  'git-commit.md': [
+    '97a543415d459de4f4fa3ac849626d160f7ec7d71ba94002ac36de0606163872',
+    '66af163db6f768dc2087c638cd9491612d183af13ead3543afc1fde7ad38c994',
+  ],
+  'git-rollback.md': [
+    'c30c43a3ff9962153ecdf09580a294971d373188f489e5f628396cb07b556036',
+    'e6cb03064edec52007204d7e10a8a75287d77877408773481d2316d35de7419d',
+  ],
+  'git-cleanbranches.md': [
+    '74797f9b48fb109c33e975df93ddac594796305ad386a6a1134dbcc4fd797dd1',
+    '86b3780ce6e36d7adf4b96f76cb99d0a5b18dd6efba352825b183aed63cc9ef6',
+  ],
+  'git-clean-branches.md': [
+    '74797f9b48fb109c33e975df93ddac594796305ad386a6a1134dbcc4fd797dd1',
+    '86b3780ce6e36d7adf4b96f76cb99d0a5b18dd6efba352825b183aed63cc9ef6',
+  ],
+  'git-worktree.md': [
+    'bc3f3987d3221d3da5bae7adaa15a974f1c1127570af7218f18373aa741b03d2',
+    '96dd8c900f42bc727634362acbefae62687a5e668cc03a55eee508ad0c0ddfdd',
+  ],
+  'init-architect.md': [
+    '7b6cce170645b993824eb9399d047b4a9d7900abb18ccec7cc64aec409557591',
+    '1b25ab0a0ec091034299166de98aad960655844047ae17ade522ac2d79a793fa',
+  ],
+  'get-current-datetime.md': [
+    '8fd504717b3e369a5f97ed2aacce590935ea85e314a202f8ab6affa78b76dc65',
+    '1d073ef752e5bfbd2c394305698cb62edf4e46cdebb99539652ffe10e14276d6',
+  ],
+  'planner.md': [
+    '96e919efbb601deef9ec63d3a5fbd55109b5e503eddad57ab8d2729933d66a24',
+    'ec4cdf9ebe05cfc11e84ce9486b690800aa65937834423b84664b204dac94858',
+  ],
+  'ui-ux-designer.md': [
+    'e1c2bd84598752dea09b121457472925509098c432e74004481a846362faf435',
+    '91ae5fc89f259a698798da1b16483ab406099131357ff8ee943f561c30f6d29b',
+  ],
+}
+
+// The skill layout also predates ownership markers. Keep these snapshots
+// separate because skills are directories rather than workflow file paths.
+const LEGACY_ZCF_SKILL_FINGERPRINTS: Record<string, string[]> = {
+  'init-project': [
+    'fe1820493a288ebcfc6d32b4c405ee4c745aa4d88c2aa42139206a32ca747044',
+    '81057af0a609a216dbeffbca9b773e744d4dc614c50c0dbb27a8eaad7df79548',
+  ],
+  'workflow': [
+    '62b0f57c8a69dd3c5d35a4703694dd5b817994ab19e55fb7206b0501ba9bdc6f',
+    '83263da649d5f3c2a2f45291da707ba12adb1e7fff9185ad9efc978bd6db4bb9',
+  ],
+  'feat': [
+    '5e5ad8b61d0e35438f4d3f657168e03ee299e88840cc16e9b0d3aae000da3408',
+    '0ea5488205603801e3768f39d4655da757d02465367da10053b52f79eab1e2e9',
+  ],
+  'git-commit': [
+    'dad91bef51bc24d9290d79ef69657ae9d7e489ce84bb655841f8f778fcafac9c',
+    '4a95b86c83f4d2bb3b6618cbd30220b5d1e62496010ddaa4855f0901addfbde4',
+  ],
+  'git-rollback': [
+    '4dc78b75feb78fd97a9db3d009c5b51c2ec64900ada19abcc93b74fb8d59b7db',
+    'acaf37b96577ec104b2fcacd962f1368ce54a3c8bb9dae85469779c0453034fb',
+  ],
+  'git-clean-branches': [
+    'c6b9c9ddf120af2c3aebf06ced3729604b7d57f24a606ad0afb16f8e0e10e183',
+    '33b7a501b3c697cbc13d60fc16a2ed43403b2a50b7f20f78e4683e80dd38c23e',
+  ],
+  'git-worktree': [
+    'c1fc758330ec4fbbac5aa08d1b9c8a0dc26df7dcbe63bd3315c3100b9b51e77a',
+    '97383f55c431321c45f543c9c8470329e93789164de5ab6013c543c1834ae539',
+  ],
+  'bmad-init': [
+    'd1f0c99deb1c779e54943643f3d55dd38a57ddfc788edeee2b953dbeb6740e08',
+    '075253f5484f859f71d4c9af37eda901ea7d47cd894fe1ea85bf781453d41b46',
+  ],
+}
 
 function isZcfMcpServerConfig(serverId: string, server: unknown): boolean {
   const service = MCP_SERVICE_CONFIGS.find(config => config.id.toLowerCase() === serverId.toLowerCase())
@@ -767,6 +828,11 @@ export class ZcfUninstaller {
           : [],
       )
       const zcfManagedSettingsHashes = asRecord(claudeVscConfig?.zcfManagedSettingsHashes)
+      const zcfManagedPermissionEntries = new Set(
+        Array.isArray(claudeVscConfig?.zcfManagedPermissionEntries)
+          ? claudeVscConfig.zcfManagedPermissionEntries.filter((entry): entry is string => typeof entry === 'string')
+          : [],
+      )
       const env = asRecord(settings.env)
       const hasCompleteTemplateEnv = env !== null
         && Object.entries(ZCF_TEMPLATE_ENV_VALUES).every(([key, value]) => env[key] === value)
@@ -822,39 +888,47 @@ export class ZcfUninstaller {
       const permissions = asRecord(settings.permissions)
       if (permissions) {
         const allow = Array.isArray(permissions.allow) ? permissions.allow as unknown[] : null
-        if (allow) {
-          const zcfPermissions = new Set<string>(ZCF_PERMISSION_ALLOW)
-          if (zcfManagedSettingsFields.has('permissions')) {
-            const filteredAllow = allow.filter((permission: unknown) => {
-              return typeof permission !== 'string' || !zcfPermissions.has(permission)
-            })
-            if (filteredAllow.length !== allow.length) {
-              if (filteredAllow.length > 0)
-                permissions.allow = filteredAllow
-              else
-                delete permissions.allow
-              result.removedConfigs.push(i18n.t('uninstall:zcfPermissionsRemoved'))
-              modified = true
-            }
-          }
-          if (zcfManagedSettingsFields.has('permissions')
-            && Object.keys(permissions).length === 0) {
-            delete settings.permissions
+        if (allow && zcfManagedSettingsFields.has('permissions') && zcfManagedPermissionEntries.size > 0) {
+          const filteredAllow = allow.filter((permission: unknown) => {
+            return typeof permission !== 'string' || !zcfManagedPermissionEntries.has(permission)
+          })
+          if (filteredAllow.length !== allow.length) {
+            if (filteredAllow.length > 0)
+              permissions.allow = filteredAllow
+            else
+              delete permissions.allow
+            result.removedConfigs.push(i18n.t('uninstall:zcfPermissionsRemoved'))
             modified = true
           }
         }
+        if (zcfManagedSettingsFields.has('permissions')
+          && zcfManagedPermissionEntries.size > 0
+          && Object.keys(permissions).length === 0) {
+          delete settings.permissions
+          modified = true
+        }
       }
 
-      if (zcfManagedSettingsFields.has('includeCoAuthoredBy')
-        && settings.includeCoAuthoredBy === false) {
+      const includeCoAuthoredByHash = typeof zcfManagedSettingsHashes?.includeCoAuthoredBy === 'string'
+        ? zcfManagedSettingsHashes.includeCoAuthoredBy
+        : null
+      const includeCoAuthoredByOwned = zcfManagedSettingsFields.has('includeCoAuthoredBy')
+        && (includeCoAuthoredByHash === null
+          || includeCoAuthoredByHash === hashConfigValue(JSON.stringify(settings.includeCoAuthoredBy)))
+      if (includeCoAuthoredByOwned && settings.includeCoAuthoredBy === false) {
         delete settings.includeCoAuthoredBy
         result.removedConfigs.push(i18n.t('uninstall:zcfIncludeCoAuthoredByRemoved'))
         modified = true
       }
 
       const hooks = asRecord(settings.hooks)
-      if (zcfManagedSettingsFields.has('hooks')
-        && hooks && Object.keys(hooks).length === 0) {
+      const hooksHash = typeof zcfManagedSettingsHashes?.hooks === 'string'
+        ? zcfManagedSettingsHashes.hooks
+        : null
+      const hooksOwned = zcfManagedSettingsFields.has('hooks')
+        && hooks !== null
+        && (hooksHash === null || hooksHash === hashConfigValue(JSON.stringify(hooks)))
+      if (hooksOwned && hooks && Object.keys(hooks).length === 0) {
         delete settings.hooks
         result.removedConfigs.push(i18n.t('uninstall:zcfHooksRemoved'))
         modified = true
@@ -965,6 +1039,7 @@ export class ZcfUninstaller {
       const hasPrimaryApiMarker = config.primaryApiKey === 'zcf'
       const hasOwnershipMetadata = Array.isArray(config.zcfManagedSettingsFields)
         || asRecord(config.zcfManagedSettingsHashes) !== null
+        || Array.isArray(config.zcfManagedPermissionEntries)
         || asRecord(config.zcfManagedEnvHashes) !== null
       if (hasPrimaryApiMarker || hasOwnershipMetadata) {
         if (hasPrimaryApiMarker)
@@ -972,6 +1047,7 @@ export class ZcfUninstaller {
         delete config.zcfManagedEnvHashes
         delete config.zcfManagedSettingsFields
         delete config.zcfManagedSettingsHashes
+        delete config.zcfManagedPermissionEntries
         writeJsonConfig(vscConfigPath, config)
         if (hasPrimaryApiMarker)
           result.removedConfigs.push(i18n.t('uninstall:zcfPrimaryApiKeyRemoved'))
@@ -1100,11 +1176,14 @@ export class ZcfUninstaller {
 
         const content = readTextFile(filePath)
         const isAgent = filePath.includes('/agents/')
-        const isOwned = content !== null
+        const legacyFingerprints = LEGACY_ZCF_RESOURCE_FINGERPRINTS[filePath.split('/').pop()?.toLowerCase() || ''] || []
+        const isMarkedResource = content !== null
+          && isZcfResourceContent(content)
           && (isAgent
             ? isZcfLegacyAgent(filePath, content)
             : isZcfLegacyCommand(filePath, content))
-          && isZcfResourceContent(content)
+        const isOwned = content !== null
+          && (isLegacyZcfResourceContent(content, legacyFingerprints) || isMarkedResource)
         if (!isOwned)
           continue
 
@@ -1153,8 +1232,12 @@ export class ZcfUninstaller {
             continue
 
           const skillContent = readTextFile(skillFile)
-          if (!skillContent || !isZcfSkillContent(skillName, skillContent))
+          const legacyFingerprints = LEGACY_ZCF_SKILL_FINGERPRINTS[skillName] || []
+          if (!skillContent
+            || (!isZcfSkillContent(skillName, skillContent)
+              && !isLegacyZcfResourceContent(skillContent, legacyFingerprints))) {
             continue
+          }
 
           const entries = readdirSync(skillPath)
           if (entries.some(entry => entry !== 'SKILL.md'))

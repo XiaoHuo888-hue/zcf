@@ -311,3 +311,31 @@ export function markZcfSettingsField(field: string, value?: unknown): void {
     console.error(i18n.t('mcp:primaryApiKeySetFailed'), error)
   }
 }
+
+/** Record the individual permission entries added by ZCF. */
+export function markZcfPermissionEntries(entries: string[]): void {
+  const normalizedEntries = [...new Set(entries.filter(entry => typeof entry === 'string' && entry.length > 0))]
+  if (normalizedEntries.length === 0)
+    return
+
+  try {
+    const config = readJsonConfig<{
+      zcfManagedSettingsFields?: string[]
+      zcfManagedPermissionEntries?: string[]
+    }>(CLAUDE_VSC_CONFIG_FILE) || {}
+    config.zcfManagedSettingsFields = [
+      ...new Set([...(config.zcfManagedSettingsFields || []), 'permissions']),
+    ]
+    config.zcfManagedPermissionEntries = [
+      ...new Set([
+        ...(config.zcfManagedPermissionEntries || []).filter(entry => typeof entry === 'string'),
+        ...normalizedEntries,
+      ]),
+    ]
+    writeJsonConfig(CLAUDE_VSC_CONFIG_FILE, config)
+  }
+  catch (error) {
+    ensureI18nInitialized()
+    console.error(i18n.t('mcp:primaryApiKeySetFailed'), error)
+  }
+}

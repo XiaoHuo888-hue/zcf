@@ -123,4 +123,20 @@ command = "npx"
     const writtenContent = mockWriteFile.mock.calls.at(-1)?.[1] as string
     expect(writtenContent).toContain(`# ZCF managed MCP: exa ${hashConfigValue('new-key')}`)
   })
+
+  it('does not claim an existing unmarked MCP service', () => {
+    mockReadFile.mockReturnValue(`[mcp_servers.context7]
+command = "npx"
+args = ["-y", "@upstash/context7-mcp@latest"]
+`)
+
+    upsertCodexMcpService('context7', {
+      id: 'context7',
+      command: 'npx',
+      args: ['-y', '@upstash/context7-mcp@latest'],
+    })
+
+    const writtenContent = mockWriteFile.mock.calls.at(-1)?.[1] as string
+    expect(writtenContent).not.toContain('# ZCF managed MCP: context7')
+  })
 })

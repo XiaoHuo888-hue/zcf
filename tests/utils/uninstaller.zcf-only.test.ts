@@ -102,6 +102,7 @@ describe('zcf-only uninstall', () => {
               ANTHROPIC_BASE_URL: hashConfigValue('https://example.com'),
             },
             zcfManagedSettingsFields: ['permissions'],
+            zcfManagedPermissionEntries: ['Bash'],
           }
         }
         return {
@@ -404,8 +405,13 @@ ZCF style content.\r
         return filePath === '/home/user/.claude/settings.json' || filePath === '/home/user/.claude/config.json'
       })
       mockReadJsonConfig.mockImplementation((filePath: string) => {
-        if (filePath.endsWith('/config.json'))
-          return { primaryApiKey: 'zcf', zcfManagedSettingsFields: ['statusLine', 'permissions', 'includeCoAuthoredBy', 'hooks'] }
+        if (filePath.endsWith('/config.json')) {
+          return {
+            primaryApiKey: 'zcf',
+            zcfManagedSettingsFields: ['statusLine', 'permissions', 'includeCoAuthoredBy', 'hooks'],
+            zcfManagedPermissionEntries: ['Bash'],
+          }
+        }
         return {
           env: { DISABLE_TELEMETRY: '1' },
           statusLine: { command: '~/.claude/ccline/ccline' },
@@ -823,6 +829,46 @@ command = "custom"
         'codex:zcfMcpConfigRemoved',
         'codex:zcfAuthConfigRemoved',
       ]))
+    })
+
+    it('cleans legacy header-owned Codex sections and their auth entries', async () => {
+      const configContent = `# --- model provider added by ZCF ---
+[model_providers.legacy-provider]
+name = "Legacy Provider"
+base_url = "https://legacy.example.com/v1"
+wire_api = "responses"
+temp_env_key = "LEGACY_API_KEY"
+requires_openai_auth = false
+
+# --- MCP servers added by ZCF ---
+[mcp_servers.context7]
+command = "npx"
+args = ["-y", "@upstash/context7-mcp@latest"]
+
+[custom]
+value = "keep"
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml') || filePath.endsWith('/auth.json'))
+      mockReadFileSync.mockReturnValue(configContent)
+      mockReadJsonConfig.mockReturnValue({
+        LEGACY_API_KEY: 'legacy-secret',
+        USER_API_KEY: 'keep',
+      })
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.stringContaining('[custom]\nvalue = "keep"'),
+      )
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.not.stringContaining('[model_providers.legacy-provider]'),
+      )
+      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.codex/auth.json', {
+        USER_API_KEY: 'keep',
+      })
     })
 
     it('preserves user MCP sections appended after the ZCF marker', async () => {
