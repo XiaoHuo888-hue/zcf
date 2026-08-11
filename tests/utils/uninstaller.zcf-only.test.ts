@@ -1,4 +1,6 @@
+// Usage: Load a template fixture for legacy resource recognition tests.
 import { readFile } from 'node:fs/promises'
+// Usage: Define and run integration-style uninstall lifecycle and assertion helpers.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('node:fs', () => ({
@@ -78,6 +80,14 @@ const mockReadJsonConfig = vi.mocked(readJsonConfig)
 const mockWriteJsonConfig = vi.mocked(writeJsonConfig)
 const mockMoveToTrash = vi.mocked(moveToTrash)
 
+function setPathExistsResult(value: boolean): void {
+  mockPathExists.mockImplementation(async (_filePath: string) => value)
+}
+
+function setDirectoryEntries(entries: string[]): void {
+  mockReaddirSync.mockImplementation(() => entries as unknown as ReturnType<typeof readdirSync>)
+}
+
 function zcfProviderOwnership(providerId: string, body: string, credential?: string): string {
   const credentialMarker = credential === undefined ? '' : ` ${hashConfigValue(credential)}`
   return [
@@ -106,14 +116,14 @@ function isGlobalInitProjectPath(filePath: string): boolean {
 describe('zcf-only uninstall', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockPathExists.mockResolvedValue(false as any)
+    setPathExistsResult(false)
     mockMoveToTrash.mockResolvedValue([{ success: true, path: 'test' }])
-    mockReaddirSync.mockReturnValue(['SKILL.md'] as any)
+    setDirectoryEntries(['SKILL.md'])
   })
 
   describe('claude code', () => {
     it('removes ZCF-managed settings while preserving user settings', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadJsonConfig.mockImplementation((filePath: string) => {
         if (filePath.endsWith('/config.json')) {
           return {
@@ -167,7 +177,7 @@ ZCF style content.
     })
 
     it('removes known ZCF MCP servers but preserves custom servers', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadJsonConfig.mockReturnValue({
         mcpServers: {
           context7: {
@@ -196,7 +206,7 @@ ZCF style content.
     })
 
     it('preserves a ZCF MCP server after user adds custom fields', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadJsonConfig.mockReturnValue({
         mcpServers: {
           context7: {
@@ -215,7 +225,7 @@ ZCF style content.
     })
 
     it('preserves a same-name custom MCP server and built-in output styles', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadJsonConfig.mockReturnValue({
         env: { DISABLE_TELEMETRY: 'user-value', USER_ENV: 'keep' },
         mcpServers: {
@@ -233,7 +243,7 @@ ZCF style content.
     })
 
     it('preserves an unmarked Exa MCP server even when its shape matches ZCF', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadJsonConfig.mockReturnValue({
         mcpServers: {
           exa: {
@@ -252,7 +262,7 @@ ZCF style content.
     })
 
     it('preserves an unmarked Claude MCP server with a canonical shape', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadJsonConfig.mockReturnValue({
         mcpServers: {
           context7: {
@@ -271,7 +281,7 @@ ZCF style content.
     })
 
     it('removes an Exa MCP server only with its ownership fingerprint', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadJsonConfig.mockReturnValue({
         mcpServers: {
           exa: {
@@ -291,7 +301,7 @@ ZCF style content.
     })
 
     it('removes ZCF template fields after official login preserves their ownership marker', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadJsonConfig.mockImplementation((filePath: string) => {
         if (filePath.endsWith('/config.json'))
           return { zcfManagedSettingsFields: ['includeCoAuthoredBy', 'hooks'] }
@@ -326,7 +336,7 @@ disable-model-invocation: true
     })
 
     it('preserves API environment values changed after ZCF setup', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadJsonConfig.mockImplementation((filePath: string) => {
         if (filePath.endsWith('/config.json')) {
           return {
@@ -360,7 +370,7 @@ disable-model-invocation: true
           return { primaryApiKey: 'zcf' }
         return { env: { ANTHROPIC_API_KEY: 'legacy-key', USER_ENV: 'keep' } }
       })
-      mockReadFileSync.mockImplementation((filePath: any) => {
+      mockReadFileSync.mockImplementation((filePath: Parameters<typeof readFileSync>[0]) => {
         if (String(filePath).endsWith('/config.toml')) {
           return '[claudeCode.profiles.legacy]\nauthType = "api_key"\napiKey = "legacy-key"\n'
         }
@@ -384,7 +394,7 @@ disable-model-invocation: true
           return { primaryApiKey: 'zcf' }
         return { env: { ANTHROPIC_API_KEY: 'user-key' } }
       })
-      mockReadFileSync.mockImplementation((filePath: any) => {
+      mockReadFileSync.mockImplementation((filePath: Parameters<typeof readFileSync>[0]) => {
         if (String(filePath).endsWith('/config.toml')) {
           return '[claudeCode.profiles.legacy]\nauthType = "api_key"\napiKey = "legacy-key"\n'
         }
@@ -406,7 +416,7 @@ disable-model-invocation: true
           return { primaryApiKey: 'zcf' }
         return { env: { ANTHROPIC_API_KEY: 'second-profile-key', USER_ENV: 'keep' } }
       })
-      mockReadFileSync.mockImplementation((filePath: any) => {
+      mockReadFileSync.mockImplementation((filePath: Parameters<typeof readFileSync>[0]) => {
         if (String(filePath).endsWith('/config.toml')) {
           return [
             '[claudeCode.profiles.first]',
@@ -499,12 +509,12 @@ ZCF style content.\r
     it('handles ZCF preference cleanup when the file is absent or trashing fails', async () => {
       const uninstaller = new ZcfUninstaller()
 
-      mockPathExists.mockResolvedValue(false as any)
+      setPathExistsResult(false)
       const missingResult = await uninstaller.removeZcfConfig()
       expect(missingResult.success).toBe(true)
       expect(missingResult.warnings).toContain('uninstall:zcfConfigNotFound')
 
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadFileSync.mockReturnValue('[claudeCode]\nenabled = true\n')
       mockWriteFileSync.mockImplementation(() => {
         throw new Error('config write failed')
@@ -693,12 +703,12 @@ ZCF style content.\r
     })
 
     it('handles missing and unreadable Claude settings', async () => {
-      mockPathExists.mockResolvedValue(false as any)
+      setPathExistsResult(false)
       const missingResult = await new ZcfUninstaller().removeZcfSettings()
       expect(missingResult.success).toBe(true)
       expect(missingResult.warnings).toContain('uninstall:settingsJsonNotFound')
 
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadJsonConfig.mockImplementation(() => {
         throw new Error('settings read failed')
       })
@@ -758,7 +768,7 @@ ZCF style content.\r
     })
 
     it('removes stale MCP ownership markers even when no server remains', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadJsonConfig.mockReturnValue({ zcfManagedMcpServers: { context7: 'managed', personal: 'keep' } })
 
       const result = await new ZcfUninstaller().removeZcfClaudeConfig()
@@ -770,12 +780,12 @@ ZCF style content.\r
     })
 
     it('handles missing and unreadable Claude MCP configuration', async () => {
-      mockPathExists.mockResolvedValue(false as any)
+      setPathExistsResult(false)
       const missingResult = await new ZcfUninstaller().removeZcfClaudeConfig()
       expect(missingResult.success).toBe(true)
       expect(missingResult.warnings).toContain('uninstall:claudeJsonNotFound')
 
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadJsonConfig.mockImplementation(() => {
         throw new Error('claude config read failed')
       })
@@ -785,7 +795,7 @@ ZCF style content.\r
     })
 
     it('removes Claude marker metadata and handles marker errors', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadJsonConfig.mockReturnValue({
         primaryApiKey: 'zcf',
         zcfManagedEnvHashes: { ANTHROPIC_API_KEY: 'hash' },
@@ -808,7 +818,7 @@ ZCF style content.\r
     })
 
     it('handles language-only Claude memory trash failures and read errors', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadFileSync.mockReturnValue(markZcfLanguageDirective('Always respond in English'))
       mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
 
@@ -851,7 +861,7 @@ ZCF
       mockPathExists.mockImplementation(async (filePath: string) => (
         filePath.includes('/commands/') || filePath.includes('/agents/')
       ))
-      mockReadFileSync.mockImplementation((filePath: any) => {
+      mockReadFileSync.mockImplementation((filePath: Parameters<typeof readFileSync>[0]) => {
         const normalizedPath = String(filePath)
         const fileName = normalizedPath.split('/').pop() || ''
         if (normalizedPath.includes('/agents/')) {
@@ -921,7 +931,7 @@ name: init-project
 disable-model-invocation: true
 ---
 `))
-      mockReaddirSync.mockReturnValue(['SKILL.md', 'README.md'] as any)
+      setDirectoryEntries(['SKILL.md', 'README.md'])
 
       const result = await new ZcfUninstaller().removeZcfGlobalSkills()
 
@@ -930,7 +940,7 @@ disable-model-invocation: true
     })
 
     it('removes legacy preference files and reports legacy cleanup errors', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadFileSync.mockReturnValue(JSON.stringify({ codeToolType: 'claude-code' }))
       const successResult = await new ZcfUninstaller().removeLegacyZcfConfigs()
       expect(successResult.success).toBe(true)
@@ -947,7 +957,7 @@ disable-model-invocation: true
     })
 
     it('preserves a legacy preference file that belongs to Codex', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadFileSync.mockReturnValue(JSON.stringify({ codeToolType: 'codex' }))
 
       const result = await new ZcfUninstaller().removeLegacyZcfConfigs()
@@ -1513,10 +1523,10 @@ model = "user-model"
           || filePath.endsWith('/workflow.md')
           || filePath.endsWith('/personal.md')
       })
-      mockReadFileSync.mockImplementation((filePath: any) => {
-        if (filePath.endsWith('/AGENTS.md'))
+      mockReadFileSync.mockImplementation((filePath: Parameters<typeof readFileSync>[0]) => {
+        if (String(filePath).endsWith('/AGENTS.md'))
           return '# My instructions\n\nKeep this file.\n'
-        if (filePath.endsWith('/workflow.md'))
+        if (String(filePath).endsWith('/workflow.md'))
           return markZcfResourceContent('# Workflow\n\n/zcf:workflow <TASK_DESCRIPTION>\n')
         return '# Personal prompt\n'
       })
@@ -1693,7 +1703,7 @@ User-owned content.
     it('handles complete system prompt removal outcomes', async () => {
       const uninstaller = new CodexUninstaller()
 
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       const successResult = await uninstaller.removeSystemPrompt()
       expect(successResult.success).toBe(true)
       expect(successResult.removed).toEqual(['AGENTS.md'])
@@ -1703,7 +1713,7 @@ User-owned content.
       expect(failedResult.success).toBe(false)
       expect(failedResult.warnings).toContain('codex:resourceTrashFailed')
 
-      mockPathExists.mockResolvedValue(false as any)
+      setPathExistsResult(false)
       const missingResult = await uninstaller.removeSystemPrompt()
       expect(missingResult.success).toBe(true)
       expect(missingResult.warnings).toContain('codex:systemPromptNotFound')
@@ -1715,7 +1725,7 @@ User-owned content.
     })
 
     it('handles ZCF system prompt cleanup failures and plain language directives', async () => {
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadFileSync.mockReturnValue(markZcfSystemPrompt('# ZCF prompt\n'))
       mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
 
@@ -1730,12 +1740,12 @@ User-owned content.
       expect(directiveResult.success).toBe(true)
       expect(directiveResult.removedConfigs).toContain('codex:zcfLanguageDirectiveRemoved')
 
-      mockPathExists.mockResolvedValue(false as any)
+      setPathExistsResult(false)
       const missingResult = await new CodexUninstaller().removeZcfSystemPrompt()
       expect(missingResult.success).toBe(true)
       expect(missingResult.warnings).toContain('codex:systemPromptNotFound')
 
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       mockReadFileSync.mockImplementation(() => {
         throw new Error('prompt read failed')
       })
@@ -1746,7 +1756,7 @@ User-owned content.
 
     it('handles complete workflow removal outcomes', async () => {
       const uninstaller = new CodexUninstaller()
-      mockPathExists.mockResolvedValue(true as any)
+      setPathExistsResult(true)
       const successResult = await uninstaller.removeWorkflow()
       expect(successResult.success).toBe(true)
       expect(successResult.removed).toEqual(['prompts/'])
@@ -1756,7 +1766,7 @@ User-owned content.
       expect(failedResult.success).toBe(false)
       expect(failedResult.warnings).toContain('codex:resourceTrashFailed')
 
-      mockPathExists.mockResolvedValue(false as any)
+      setPathExistsResult(false)
       const missingResult = await uninstaller.removeWorkflow()
       expect(missingResult.success).toBe(true)
       expect(missingResult.warnings).toContain('codex:workflowNotFound')
@@ -1769,7 +1779,7 @@ User-owned content.
 
     it('recognizes all legacy Codex prompt templates and reports trash failures', async () => {
       mockPathExists.mockImplementation(async (filePath: string) => isCodexPromptPath(filePath))
-      mockReadFileSync.mockImplementation((filePath: any) => {
+      mockReadFileSync.mockImplementation((filePath: Parameters<typeof readFileSync>[0]) => {
         const fileName = String(filePath).split('/').pop() || ''
         if (fileName === 'feat.md')
           return markZcfResourceContent('$ARGUMENTS\n## Core Workflow')
@@ -1791,7 +1801,7 @@ User-owned content.
     })
 
     it('handles missing and unreadable legacy Codex prompts', async () => {
-      mockPathExists.mockResolvedValue(false as any)
+      setPathExistsResult(false)
       const missingResult = await new CodexUninstaller().removeZcfWorkflow()
       expect(missingResult.success).toBe(true)
       expect(missingResult.warnings).toContain('codex:workflowNotFound')
@@ -1806,7 +1816,7 @@ User-owned content.
     })
 
     it('handles Codex managed config absence, auth preservation, and write errors', async () => {
-      mockPathExists.mockResolvedValue(false as any)
+      setPathExistsResult(false)
       const missingResult = await new CodexUninstaller().removeZcfManagedConfig()
       expect(missingResult.success).toBe(true)
       expect(missingResult.warnings).toContain('codex:configNotFound')
@@ -1907,7 +1917,7 @@ disable-model-invocation: true
       expect(skillResult.success).toBe(true)
       expect(skillResult.removed).toContain('~/.agents/skills/workflow/')
 
-      mockReadFileSync.mockImplementation((filePath: any) => {
+      mockReadFileSync.mockImplementation((filePath: Parameters<typeof readFileSync>[0]) => {
         if (String(filePath).endsWith('/config.toml')) {
           return '[general]\npreferredLang = "en"\n\n[claudeCode]\nprofiles = {}\n\n[codex]\nenabled = true\n'
         }

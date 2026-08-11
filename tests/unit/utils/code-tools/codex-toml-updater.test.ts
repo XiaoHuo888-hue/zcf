@@ -1,3 +1,4 @@
+// Usage: Define and run unit-test lifecycle and assertion helpers.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../../../src/utils/fs-operations', () => ({

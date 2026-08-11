@@ -1,5 +1,6 @@
 import type { ClaudeSettings } from '../types/config'
 import { SETTINGS_FILE } from '../constants'
+// Usage: Track ownership of the generated status-line setting.
 import { markZcfSettingsField } from './claude-config'
 import { exists } from './fs-operations'
 import { readJsonConfig, writeJsonConfig } from './json-config'

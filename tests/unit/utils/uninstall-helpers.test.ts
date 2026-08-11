@@ -1,5 +1,8 @@
+// Usage: Mock filesystem reads used by the uninstall helper tests.
 import { readFileSync } from 'node:fs'
+// Usage: Define and run unit-test lifecycle and assertion helpers.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+// Usage: Exercise path formatting, safe reads, and TOML section cleanup.
 import { formatHomePath, readTextFile, removeTomlSections } from '../../../src/utils/uninstall-helpers'
 
 vi.mock('node:fs', () => ({

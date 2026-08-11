@@ -1,5 +1,6 @@
 import type { CodeToolType, SupportedLang } from '../constants'
 import type { WorkflowConfig, WorkflowInstallResult, WorkflowType } from '../types/workflow'
+// Usage: Inspect installed workflow files and update their ownership markers.
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +10,7 @@ import { dirname, join } from 'pathe'
 import { getOrderedWorkflows, getWorkflowConfig } from '../config/workflows'
 import { CLAUDE_DIR, DEFAULT_CODE_TOOL_TYPE } from '../constants'
 import { ensureI18nInitialized, i18n } from '../i18n'
+// Usage: Mark generated workflow files and recognize files already owned by ZCF.
 import { isZcfResourceContent, markZcfResourceContent } from './config-ownership'
 import { installSkills } from './skills-installer'
 

@@ -16,6 +16,7 @@ import {
   setPrimaryApiKey,
   writeMcpConfig,
 } from '../../../src/utils/claude-config'
+// Usage: Verify ownership fingerprints recorded for managed configuration values.
 import { createConfigValueHashes, hashConfigValue } from '../../../src/utils/config-ownership'
 
 // Mock dependencies

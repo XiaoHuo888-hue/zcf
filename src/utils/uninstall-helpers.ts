@@ -1,5 +1,6 @@
 // Usage: Read uninstall artifacts while preserving missing-file and read-error semantics.
 import { readFileSync } from 'node:fs'
+// Usage: Recognize resources carrying a ZCF ownership marker.
 import { isZcfResourceContent } from './config-ownership'
 
 export function escapeRegExp(value: string): string {

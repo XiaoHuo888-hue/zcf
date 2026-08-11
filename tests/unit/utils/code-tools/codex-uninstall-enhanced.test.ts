@@ -1,4 +1,5 @@
 import type { CodexUninstallItem } from '../../../../src/utils/code-tools/codex-uninstaller'
+import type { ZcfConfig } from '../../../../src/utils/zcf-config'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runCodexUninstall } from '../../../../src/utils/code-tools/codex'
 import { promptBoolean } from '../../../../src/utils/toggle-prompt'
@@ -38,13 +39,13 @@ vi.mock('../../../../src/utils/prompt-helpers', () => ({
   addNumbersToChoices: vi.fn(choices => choices),
 }))
 
-const mockReadZcfConfig = vi.hoisted(() => vi.fn(() => ({
+const mockReadZcfConfig = vi.hoisted(() => vi.fn<() => ZcfConfig>(() => ({
   version: '1.0.0',
   preferredLang: 'en',
   templateLang: 'en',
   codeToolType: 'codex',
   lastUpdated: new Date().toISOString(),
-} as any)))
+})))
 vi.mock('../../../../src/utils/zcf-config', () => ({
   readZcfConfig: mockReadZcfConfig,
 }))
@@ -284,11 +285,13 @@ describe('runCodexUninstall - Enhanced Version', () => {
     })
 
     it('falls back to English for an invalid preferred language', async () => {
-      mockReadZcfConfig.mockReturnValueOnce({ preferredLang: 'invalid-language' } as any)
+      const invalidConfig = mockReadZcfConfig()
+      Reflect.set(invalidConfig, 'preferredLang', 'invalid-language')
+      mockReadZcfConfig.mockReturnValueOnce(invalidConfig)
       mockUninstaller.customUninstall.mockResolvedValue([
         { success: true, removed: [], removedConfigs: [], errors: [], warnings: [] },
       ])
-      await runCodexUninstall({ mode: 'custom', items: 'config', lang: 'invalid-language' as any })
+      await runCodexUninstall({ mode: 'custom', items: 'config' })
 
       expect(mockCodexUninstaller).toHaveBeenCalledWith('en')
     })

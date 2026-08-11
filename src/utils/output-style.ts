@@ -6,8 +6,11 @@ import inquirer from 'inquirer'
 import { dirname, join } from 'pathe'
 import { CLAUDE_DIR, SETTINGS_FILE } from '../constants'
 import { ensureI18nInitialized, i18n } from '../i18n'
+// Usage: Track ownership of the generated output-style setting.
 import { markZcfSettingsField } from './claude-config'
+// Usage: Mark generated style files and recognize files owned by ZCF.
 import { isZcfResourceContent, markZcfResourceContent } from './config-ownership'
+// Usage: Read, write, copy, and remove output-style files.
 import { copyFile, ensureDir, exists, readFile, removeFile, writeFile } from './fs-operations'
 import { readJsonConfig, writeJsonConfig } from './json-config'
 import { addNumbersToChoices } from './prompt-helpers'

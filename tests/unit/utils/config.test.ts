@@ -17,6 +17,7 @@ import {
   updateCustomModel,
   updateDefaultModel,
 } from '../../../src/utils/config'
+// Usage: Verify ownership markers recorded for generated language directives.
 import { markZcfLanguageDirective } from '../../../src/utils/config-ownership'
 import * as fsOps from '../../../src/utils/fs-operations'
 import * as jsonConfig from '../../../src/utils/json-config'

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'pathe'
 import { exec } from 'tinyexec'
 import { CLAUDE_DIR, SETTINGS_FILE } from '../constants.js'
+// Usage: Track ownership of generated permissions and settings fields.
 import { markZcfPermissionEntries, markZcfSettingsField } from './claude-config.js'
 import { ensureDir } from './fs-operations.js'
 import { mergeAndCleanPermissions } from './permission-cleaner.js'

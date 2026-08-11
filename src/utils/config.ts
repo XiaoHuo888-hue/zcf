@@ -15,6 +15,7 @@ import {
   markZcfSettingsField,
   setPrimaryApiKey,
 } from './claude-config'
+// Usage: Track ownership of the generated language directive.
 import { markZcfLanguageDirective } from './config-ownership'
 import { clearModelEnv, MODEL_ENV_KEYS } from './config.model-keys'
 import {

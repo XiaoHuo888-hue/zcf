@@ -1,8 +1,12 @@
 import type { CodeToolType } from '../constants'
+// Usage: Inspect and mark installed global skill files.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+// Usage: Resolve the user's global skills directories.
 import { homedir } from 'node:os'
+// Usage: Build platform-independent skill paths.
 import { join } from 'pathe'
 import { exec } from 'tinyexec'
+// Usage: Mark generated skills and recognize files already owned by ZCF.
 import { isZcfResourceContent, markZcfResourceContent } from './config-ownership'
 
 /**
