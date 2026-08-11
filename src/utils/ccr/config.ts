@@ -96,7 +96,7 @@ export async function configureCcrProxy(ccrConfig: CcrConfig): Promise<void> {
 
   // Set primaryApiKey for CCR proxy (Claude Code 2.0 requirement)
   try {
-    setPrimaryApiKey()
+    setPrimaryApiKey(settings.env)
   }
   catch (error) {
     ensureI18nInitialized()

@@ -128,7 +128,7 @@ export function configureApi(apiConfig: ApiConfig | null): ApiConfig | null {
   // Set primaryApiKey for third-party API (Claude Code 2.0 requirement)
   if (apiConfig.authType) {
     try {
-      setPrimaryApiKey()
+      setPrimaryApiKey(settings.env)
     }
     catch (error) {
       ensureI18nInitialized()

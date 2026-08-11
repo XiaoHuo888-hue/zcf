@@ -15,8 +15,10 @@ import {
 } from '../../constants'
 import { i18n } from '../../i18n'
 import { readJsonConfig, writeJsonConfig } from '../json-config'
+import { parseToml } from '../toml-edit'
 import { moveToTrash } from '../trash'
 import {
+  asRecord,
   escapeRegExp,
   getErrorMessage,
   isZcfOutputStyleContent,
@@ -167,16 +169,32 @@ function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
   if (!service)
     return false
 
-  const content = body.join('\n').toLowerCase()
-  if (service.config.url)
-    return content.includes(service.config.url.toLowerCase())
-
-  if (service.config.command && !content.includes(`command = "${service.config.command.toLowerCase()}"`)) {
-    // Windows configs can wrap the command in `cmd /c`; the package signature
-    // below still provides positive ownership evidence.
-    if (!content.includes(`"${service.config.command.toLowerCase()}"`))
+  let candidate: Record<string, unknown>
+  try {
+    const parsed = parseToml<Record<string, unknown>>(`[${sectionName}]\n${body.join('\n')}`)
+    const mcpServers = asRecord(parsed.mcp_servers)
+    const parsedCandidate = mcpServers ? asRecord(mcpServers[serverId]) : null
+    if (!parsedCandidate)
       return false
+    candidate = parsedCandidate
   }
+  catch {
+    return false
+  }
+
+  const allowedKeys = new Set(['command', 'args', 'env', 'url', 'startup_timeout_sec'])
+  if (Object.keys(candidate).some(key => !allowedKeys.has(key)))
+    return false
+  if (candidate.startup_timeout_sec !== undefined && candidate.startup_timeout_sec !== 30)
+    return false
+
+  if (service.config.url) {
+    return candidate.url === service.config.url
+      && Object.keys(candidate).every(key => key === 'url' || key === 'startup_timeout_sec')
+  }
+
+  if (typeof service.config.command !== 'string' || typeof candidate.command !== 'string')
+    return false
 
   const expectedArgs = (service.config.args || []).map(arg => String(arg))
   if (serverId === 'serena') {
@@ -185,7 +203,31 @@ function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
       expectedArgs[contextIndex + 1] = 'codex'
   }
 
-  return expectedArgs.every(arg => content.includes(arg.toLowerCase()))
+  const candidateArgs = Array.isArray(candidate.args) ? candidate.args.map(String) : []
+  const expectedCandidateArgs = candidate.command === service.config.command
+    ? expectedArgs
+    : candidate.command === 'cmd'
+      ? ['/c', service.config.command, ...expectedArgs]
+      : null
+  if (!expectedCandidateArgs
+    || candidateArgs.length !== expectedCandidateArgs.length
+    || !expectedCandidateArgs.every((arg, index) => candidateArgs[index] === arg)) {
+    return false
+  }
+
+  const expectedEnv = service.config.env || {}
+  const candidateEnv = asRecord(candidate.env) || {}
+  const allowedEnvKeys = new Set([...Object.keys(expectedEnv), 'SYSTEMROOT'])
+  if (Object.keys(candidateEnv).some(key => !allowedEnvKeys.has(key)))
+    return false
+  if (Object.keys(expectedEnv).some(key => !Object.prototype.hasOwnProperty.call(candidateEnv, key)))
+    return false
+
+  return Object.entries(expectedEnv).every(([key, value]) => {
+    if (serverId === 'exa' && key === 'EXA_API_KEY')
+      return typeof candidateEnv[key] === 'string'
+    return candidateEnv[key] === value
+  })
 }
 
 function isZcfLanguageDirective(content: string): boolean {
@@ -210,7 +252,6 @@ function isZcfLegacyPrompt(fileName: string, content: string): boolean {
  */
 function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
   const lines = content.split('\n')
-  const hasProviderMarker = lines.some(line => ZCF_PROVIDER_HEADER.test(line.trim()))
   const sections = getSectionBodies(lines)
   const knownProviderIds = new Set(
     [...sections.keys()]
@@ -230,14 +271,9 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
   )
   for (const providerId of markedProviderIds)
     knownProviderIds.add(providerId)
-  const firstProviderId = [...sections.keys()]
-    .find(section => section.startsWith('model_providers.'))
-    ?.slice('model_providers.'.length)
-    .toLowerCase() || null
   const topLevelModelProviderId = getTopLevelModelProviderId(lines)
   const topLevelProviderIsOwned = topLevelModelProviderId !== null
-    && (knownProviderIds.has(topLevelModelProviderId)
-      || (hasProviderMarker && firstProviderId === topLevelModelProviderId))
+    && knownProviderIds.has(topLevelModelProviderId)
   const knownMcpSections = new Set(
     [...sections.entries()]
       .filter(([section, body]) => section.startsWith('mcp_servers.') && isKnownZcfMcpSection(section, body))
@@ -276,10 +312,7 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       const providerId = isProviderSection ? currentSection.slice('model_providers.'.length) : ''
 
       const removeProvider = isProviderSection
-        && (knownProviderIds.has(providerId.toLowerCase())
-          || (hasProviderMarker
-            && firstProviderId === providerId.toLowerCase()
-            && topLevelProviderIsOwned))
+        && knownProviderIds.has(providerId.toLowerCase())
       const removeMcp = isMcpSection && knownMcpSections.has(currentSection)
 
       if (removeProvider) {

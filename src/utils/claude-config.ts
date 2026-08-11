@@ -2,6 +2,7 @@ import type { ClaudeConfiguration, McpServerConfig } from '../types'
 import { join } from 'pathe'
 import { ClAUDE_CONFIG_FILE, CLAUDE_DIR, CLAUDE_VSC_CONFIG_FILE } from '../constants'
 import { ensureI18nInitialized, i18n } from '../i18n'
+import { createConfigValueHashes } from './config-ownership'
 import { backupJsonConfig, readJsonConfig, writeJsonConfig } from './json-config'
 import { deepClone } from './object-utils'
 import { getMcpCommand, isWindows } from './platform'
@@ -234,16 +235,26 @@ export function manageApiKeyApproval(apiKey: string): void {
  * This is required for Claude Code 2.0 to properly recognize third-party API configurations
  * and prevent redirecting to official login page
  */
-export function setPrimaryApiKey(): void {
+export function setPrimaryApiKey(managedEnv?: Record<string, unknown>): void {
   try {
     // Read existing VSCode config or create new one
-    let config = readJsonConfig<{ primaryApiKey?: string }>(CLAUDE_VSC_CONFIG_FILE)
+    let config = readJsonConfig<{
+      primaryApiKey?: string
+      zcfManagedEnvHashes?: Record<string, string>
+    }>(CLAUDE_VSC_CONFIG_FILE)
     if (!config) {
       config = {}
     }
 
     // Set primaryApiKey to "zcf" for third-party API identification
     config.primaryApiKey = 'zcf'
+    if (managedEnv) {
+      const managedEnvHashes = createConfigValueHashes(managedEnv)
+      if (Object.keys(managedEnvHashes).length > 0)
+        config.zcfManagedEnvHashes = managedEnvHashes
+      else
+        delete config.zcfManagedEnvHashes
+    }
 
     // Write updated config to ~/.claude/config.json
     writeJsonConfig(CLAUDE_VSC_CONFIG_FILE, config)

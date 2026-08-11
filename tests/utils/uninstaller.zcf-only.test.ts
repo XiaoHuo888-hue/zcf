@@ -55,6 +55,7 @@ const { pathExists } = await import('fs-extra')
 const { readFileSync, writeFileSync } = await import('node:fs')
 const { readJsonConfig, writeJsonConfig } = await import('../../src/utils/json-config')
 const { moveToTrash } = await import('../../src/utils/trash')
+const { hashConfigValue } = await import('../../src/utils/config-ownership')
 const { ZcfUninstaller } = await import('../../src/utils/uninstaller')
 const { CodexUninstaller } = await import('../../src/utils/code-tools/codex-uninstaller')
 
@@ -76,8 +77,15 @@ describe('zcf-only uninstall', () => {
     it('removes ZCF-managed settings while preserving user settings', async () => {
       mockPathExists.mockResolvedValue(true as any)
       mockReadJsonConfig.mockImplementation((filePath: string) => {
-        if (filePath.endsWith('/config.json'))
-          return { primaryApiKey: 'zcf' }
+        if (filePath.endsWith('/config.json')) {
+          return {
+            primaryApiKey: 'zcf',
+            zcfManagedEnvHashes: {
+              ANTHROPIC_API_KEY: hashConfigValue('zcf-key'),
+              ANTHROPIC_BASE_URL: hashConfigValue('https://example.com'),
+            },
+          }
+        }
         return {
           env: {
             ANTHROPIC_API_KEY: 'zcf-key',
@@ -146,6 +154,25 @@ ZCF style content.
       ]))
     })
 
+    it('preserves a ZCF MCP server after user adds custom fields', async () => {
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadJsonConfig.mockReturnValue({
+        mcpServers: {
+          context7: {
+            command: 'npx',
+            args: ['-y', '@upstash/context7-mcp@latest'],
+            env: {},
+            customField: 'keep',
+          },
+        },
+      })
+
+      const result = await new ZcfUninstaller().removeZcfClaudeConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteJsonConfig).not.toHaveBeenCalled()
+    })
+
     it('preserves a same-name custom MCP server and built-in output styles', async () => {
       mockPathExists.mockResolvedValue(true as any)
       mockReadJsonConfig.mockReturnValue({
@@ -161,6 +188,32 @@ ZCF style content.
 
       expect(settingsResult.success).toBe(true)
       expect(mcpResult.success).toBe(true)
+      expect(mockWriteJsonConfig).not.toHaveBeenCalled()
+    })
+
+    it('preserves API environment values changed after ZCF setup', async () => {
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadJsonConfig.mockImplementation((filePath: string) => {
+        if (filePath.endsWith('/config.json')) {
+          return {
+            primaryApiKey: 'zcf',
+            zcfManagedEnvHashes: {
+              ANTHROPIC_API_KEY: hashConfigValue('original-key'),
+              ANTHROPIC_BASE_URL: hashConfigValue('https://original.example.com'),
+            },
+          }
+        }
+        return {
+          env: {
+            ANTHROPIC_API_KEY: 'user-key',
+            ANTHROPIC_BASE_URL: 'https://user.example.com',
+          },
+        }
+      })
+
+      const result = await new ZcfUninstaller().removeZcfSettings()
+
+      expect(result.success).toBe(true)
       expect(mockWriteJsonConfig).not.toHaveBeenCalled()
     })
 
@@ -187,6 +240,7 @@ model = "gpt-5.2"
 model_provider = "zcf-provider"
 
 [model_providers.zcf-provider]
+# ZCF managed provider: zcf-provider
 name = "ZCF Provider"
 temp_env_key = "ZCF_PROVIDER_API_KEY"
 
@@ -264,6 +318,29 @@ command = "my-mcp"
       expect(mockWriteFileSync).toHaveBeenCalledWith(
         '/home/user/.codex/config.toml',
         expect.not.stringContaining('[mcp_servers.context7]'),
+      )
+    })
+
+    it('preserves a ZCF MCP section after user adds custom fields', async () => {
+      const configContent = `# --- MCP servers added by ZCF ---
+[mcp_servers.context7]
+command = "npx"
+args = ["-y", "@upstash/context7-mcp@latest"]
+custom = "keep"
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml'))
+      mockReadFileSync.mockReturnValue(configContent)
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.stringContaining('[mcp_servers.context7]\ncommand = "npx"'),
+      )
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.stringContaining('custom = "keep"'),
       )
     })
 
@@ -365,14 +442,14 @@ temp_env_key = "PERSONAL_API_KEY"
       const configContent = `model = "user-model"
 model_provider = "personal-provider"
 
+[model_providers.personal-provider]
+name = "Personal Provider"
+temp_env_key = "PERSONAL_API_KEY"
+
 [model_providers.zcf-provider]
 # ZCF managed provider: zcf-provider
 name = "ZCF Provider"
 temp_env_key = "ZCF_PROVIDER_API_KEY"
-
-[model_providers.personal-provider]
-name = "Personal Provider"
-temp_env_key = "PERSONAL_API_KEY"
 `
       mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml'))
       mockReadFileSync.mockReturnValue(configContent)

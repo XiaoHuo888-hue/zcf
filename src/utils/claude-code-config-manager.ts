@@ -282,7 +282,7 @@ export class ClaudeCodeConfigManager {
       writeJsonConfig(SETTINGS_FILE, settings)
 
       const { setPrimaryApiKey, addCompletedOnboarding } = await import('./claude-config')
-      setPrimaryApiKey()
+      setPrimaryApiKey(settings.env)
       addCompletedOnboarding()
 
       if (shouldRestartCcr) {

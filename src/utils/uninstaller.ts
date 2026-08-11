@@ -8,6 +8,7 @@ import { MCP_SERVICE_CONFIGS } from '../config/mcp-services'
 import { getAllWorkflowSkillNames } from '../config/workflows'
 import { LEGACY_ZCF_CONFIG_FILES, SETTINGS_FILE, ZCF_CONFIG_FILE } from '../constants'
 import { i18n } from '../i18n'
+import { hashConfigValue, ZCF_API_ENV_KEYS } from './config-ownership'
 import { readJsonConfig, writeJsonConfig } from './json-config'
 import { moveToTrash } from './trash'
 import {
@@ -46,17 +47,6 @@ const ZCF_TEMPLATE_ENV_VALUES: Record<string, string> = {
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
   MCP_TIMEOUT: '60000',
 }
-
-const ZCF_API_ENV_KEYS = new Set([
-  'ANTHROPIC_API_KEY',
-  'ANTHROPIC_AUTH_TOKEN',
-  'ANTHROPIC_BASE_URL',
-  'ANTHROPIC_MODEL',
-  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-  'ANTHROPIC_DEFAULT_SONNET_MODEL',
-  'ANTHROPIC_DEFAULT_OPUS_MODEL',
-  'ANTHROPIC_SMALL_FAST_MODEL',
-])
 
 const ZCF_MCP_SERVER_IDS = [
   'context7',
@@ -141,24 +131,42 @@ function isZcfMcpServerConfig(serverId: string, server: unknown): boolean {
     return false
   const expected = service.config
 
-  if (expected.url)
+  if (expected.url) {
+    if (candidate.type !== undefined && candidate.type !== expected.type)
+      return false
     return candidate.url === expected.url
+      && Object.keys(candidate).every(key => key === 'type' || key === 'url')
+  }
+
+  const allowedKeys = new Set(['type', 'command', 'args', 'env'])
+  if (Object.keys(candidate).some(key => !allowedKeys.has(key)))
+    return false
+
+  if (candidate.type !== undefined && candidate.type !== expected.type)
+    return false
 
   if (!expected.command || typeof candidate.command !== 'string')
     return false
 
   const candidateArgs = Array.isArray(candidate.args) ? candidate.args.map(String) : []
-  const commandMatches = candidate.command === expected.command
-    || (candidate.command === 'cmd' && candidateArgs.includes(expected.command))
-  if (!commandMatches)
-    return false
-
   const expectedArgs = expected.args || []
-  if (!expectedArgs.every(arg => candidateArgs.includes(arg)))
+  const expectedCandidateArgs = candidate.command === expected.command
+    ? expectedArgs
+    : candidate.command === 'cmd'
+      ? ['/c', expected.command, ...expectedArgs]
+      : null
+  if (!expectedCandidateArgs
+    || candidateArgs.length !== expectedCandidateArgs.length
+    || !expectedCandidateArgs.every((arg, index) => candidateArgs[index] === arg)) {
     return false
+  }
 
   const expectedEnv = expected.env || {}
   const candidateEnv = asRecord(candidate.env) || {}
+  if (Object.keys(candidateEnv).some(key => !Object.prototype.hasOwnProperty.call(expectedEnv, key)))
+    return false
+  if (Object.keys(expectedEnv).some(key => !Object.prototype.hasOwnProperty.call(candidateEnv, key)))
+    return false
   return Object.entries(expectedEnv).every(([key, value]) => {
     if (serverId.toLowerCase() === 'exa' && key === 'EXA_API_KEY')
       return Object.prototype.hasOwnProperty.call(candidateEnv, key)
@@ -745,8 +753,11 @@ export class ZcfUninstaller {
       const settings = readJsonConfig<Record<string, unknown>>(settingsPath) || {}
       let modified = false
       const claudeVscConfigPath = join(homedir(), '.claude', 'config.json')
-      const hasZcfApiMarker = await pathExists(claudeVscConfigPath)
-        && asRecord(readJsonConfig<Record<string, unknown>>(claudeVscConfigPath))?.primaryApiKey === 'zcf'
+      const claudeVscConfig = await pathExists(claudeVscConfigPath)
+        ? asRecord(readJsonConfig<Record<string, unknown>>(claudeVscConfigPath))
+        : null
+      const hasZcfApiMarker = claudeVscConfig?.primaryApiKey === 'zcf'
+      const zcfManagedEnvHashes = asRecord(claudeVscConfig?.zcfManagedEnvHashes)
       const env = asRecord(settings.env)
       const hasCompleteTemplateEnv = env !== null
         && Object.entries(ZCF_TEMPLATE_ENV_VALUES).every(([key, value]) => env[key] === value)
@@ -756,7 +767,10 @@ export class ZcfUninstaller {
           const isTemplateValue = (hasZcfApiMarker || hasCompleteTemplateEnv)
             && Object.prototype.hasOwnProperty.call(ZCF_TEMPLATE_ENV_VALUES, key)
             && env[key] === ZCF_TEMPLATE_ENV_VALUES[key]
-          const isMarkedApiValue = hasZcfApiMarker && ZCF_API_ENV_KEYS.has(key)
+          const isMarkedApiValue = hasZcfApiMarker
+            && ZCF_API_ENV_KEYS.has(key)
+            && typeof env[key] === 'string'
+            && zcfManagedEnvHashes?.[key] === hashConfigValue(env[key])
           if (isTemplateValue || isMarkedApiValue) {
             delete env[key]
             result.removedConfigs.push(i18n.t('uninstall:zcfSettingsEnvRemoved', { key }))
@@ -899,6 +913,7 @@ export class ZcfUninstaller {
       const config = readJsonConfig<Record<string, unknown>>(vscConfigPath) || {}
       if (config.primaryApiKey === 'zcf') {
         delete config.primaryApiKey
+        delete config.zcfManagedEnvHashes
         writeJsonConfig(vscConfigPath, config)
         result.removedConfigs.push(i18n.t('uninstall:zcfPrimaryApiKeyRemoved'))
       }
