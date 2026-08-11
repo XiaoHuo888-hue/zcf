@@ -145,6 +145,19 @@ function getSectionBodies(lines: string[]): Map<string, string[]> {
   return sections
 }
 
+function getTopLevelModelProviderId(lines: string[]): string | null {
+  const firstSectionIndex = lines.findIndex(line => /^\s*\[/.test(line))
+  const topLevelLines = firstSectionIndex >= 0 ? lines.slice(0, firstSectionIndex) : lines
+
+  for (const line of topLevelLines) {
+    const match = line.trim().match(/^#?\s*model_provider\s*=\s*["']([^"']+)["']/)
+    if (match)
+      return match[1].toLowerCase()
+  }
+
+  return null
+}
+
 function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
   const serverId = sectionName.slice('mcp_servers.'.length).toLowerCase()
   if (!ZCF_MCP_SERVER_IDS.has(serverId))
@@ -217,22 +230,23 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
   )
   for (const providerId of markedProviderIds)
     knownProviderIds.add(providerId)
+  const firstProviderId = [...sections.keys()]
+    .find(section => section.startsWith('model_providers.'))
+    ?.slice('model_providers.'.length)
+    .toLowerCase() || null
+  const topLevelModelProviderId = getTopLevelModelProviderId(lines)
+  const topLevelProviderIsOwned = topLevelModelProviderId !== null
+    && (knownProviderIds.has(topLevelModelProviderId)
+      || (hasProviderMarker && firstProviderId === topLevelModelProviderId))
   const knownMcpSections = new Set(
     [...sections.entries()]
       .filter(([section, body]) => section.startsWith('mcp_servers.') && isKnownZcfMcpSection(section, body))
       .map(([section]) => section),
   )
-  const hasModelProviderField = lines.some((line) => {
-    const trimmed = line.trim()
-    const candidate = trimmed.startsWith('#') ? trimmed.slice(1).trimStart() : trimmed
-    return candidate.startsWith('model_provider')
-      && candidate.slice('model_provider'.length).trimStart().startsWith('=')
-  })
   const providerIds: string[] = []
   const authKeys: string[] = []
   const output: string[] = []
 
-  let activeMarker: 'api' | 'mcp' | null = null
   let skippedSection: 'api' | 'mcp' | null = null
   let removedApiConfig = false
   let removedMcpConfig = false
@@ -242,20 +256,14 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
     const trimmed = line.trim()
 
     if (ZCF_PROVIDER_HEADER.test(trimmed)) {
-      activeMarker = 'api'
       skippedSection = null
       removedApiConfig = true
       continue
     }
     if (ZCF_MCP_HEADER.test(trimmed)) {
-      activeMarker = 'mcp'
       skippedSection = null
       removedMcpConfig = true
       continue
-    }
-    const isSectionMarker = trimmed.startsWith('# ---') && trimmed.endsWith('---')
-    if (isSectionMarker && !ZCF_PROVIDER_HEADER.test(trimmed) && !ZCF_MCP_HEADER.test(trimmed)) {
-      activeMarker = null
     }
 
     const sectionMatch = trimmed.match(/^\[([^\]]+)\]/)
@@ -267,11 +275,11 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       const isMcpSection = currentSection.startsWith('mcp_servers.')
       const providerId = isProviderSection ? currentSection.slice('model_providers.'.length) : ''
 
-      if ((activeMarker === 'api' && !isProviderSection) || (activeMarker === 'mcp' && !isMcpSection))
-        activeMarker = null
-
-      const removeProvider = (activeMarker === 'api' && isProviderSection)
-        || (!hasProviderMarker && isProviderSection && knownProviderIds.has(providerId.toLowerCase()))
+      const removeProvider = isProviderSection
+        && (knownProviderIds.has(providerId.toLowerCase())
+          || (hasProviderMarker
+            && firstProviderId === providerId.toLowerCase()
+            && topLevelProviderIsOwned))
       const removeMcp = isMcpSection && knownMcpSections.has(currentSection)
 
       if (removeProvider) {
@@ -299,17 +307,17 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       continue
     }
 
-    if (currentSection === null && (hasProviderMarker || hasModelProviderField || knownProviderIds.size > 0)) {
+    if (currentSection === null && topLevelProviderIsOwned) {
       const modelProviderMatch = trimmed.match(/^#?\s*model_provider\s*=\s*["']([^"']+)["']/)
       if (modelProviderMatch) {
         const providerId = modelProviderMatch[1]
-        if (hasProviderMarker || knownProviderIds.has(providerId.toLowerCase())) {
+        if (providerId.toLowerCase() === topLevelModelProviderId) {
           providerIds.push(providerId)
           removedApiConfig = true
           continue
         }
       }
-      if (/^#?\s*model\s*=/.test(trimmed) && (hasProviderMarker || knownProviderIds.size > 0)) {
+      if (/^#?\s*model\s*=/.test(trimmed)) {
         removedApiConfig = true
         continue
       }

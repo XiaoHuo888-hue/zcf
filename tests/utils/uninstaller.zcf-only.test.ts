@@ -190,6 +190,10 @@ model_provider = "zcf-provider"
 name = "ZCF Provider"
 temp_env_key = "ZCF_PROVIDER_API_KEY"
 
+[model_providers.personal-provider]
+name = "Personal Provider"
+temp_env_key = "PERSONAL_API_KEY"
+
 # --- MCP servers added by ZCF ---
 [mcp_servers.context7]
 command = "npx"
@@ -223,6 +227,10 @@ command = "custom"
       expect(mockWriteFileSync).toHaveBeenCalledWith(
         '/home/user/.codex/config.toml',
         expect.not.stringContaining('model_providers.zcf-provider'),
+      )
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.stringContaining('[model_providers.personal-provider]'),
       )
       expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.codex/auth.json', {
         USER_API_KEY: 'keep',
@@ -351,6 +359,39 @@ temp_env_key = "PERSONAL_API_KEY"
       expect(result.success).toBe(true)
       expect(mockWriteFileSync).not.toHaveBeenCalled()
       expect(mockWriteJsonConfig).not.toHaveBeenCalled()
+    })
+
+    it('preserves the selected user model when another provider is ZCF-managed', async () => {
+      const configContent = `model = "user-model"
+model_provider = "personal-provider"
+
+[model_providers.zcf-provider]
+# ZCF managed provider: zcf-provider
+name = "ZCF Provider"
+temp_env_key = "ZCF_PROVIDER_API_KEY"
+
+[model_providers.personal-provider]
+name = "Personal Provider"
+temp_env_key = "PERSONAL_API_KEY"
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml'))
+      mockReadFileSync.mockReturnValue(configContent)
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.stringContaining('model = "user-model"\nmodel_provider = "personal-provider"'),
+      )
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.not.stringContaining('[model_providers.zcf-provider]'),
+      )
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.stringContaining('[model_providers.personal-provider]'),
+      )
     })
 
     it('keeps user AGENTS.md and prompts while removing only ZCF-owned legacy files', async () => {
