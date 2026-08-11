@@ -14,7 +14,7 @@ import {
   setPrimaryApiKey,
   writeMcpConfig,
 } from '../../../src/utils/claude-config'
-import { hashConfigValue } from '../../../src/utils/config-ownership'
+import { createConfigValueHashes, hashConfigValue } from '../../../src/utils/config-ownership'
 
 // Mock dependencies
 vi.mock('../../../src/constants', () => ({
@@ -192,6 +192,18 @@ describe('claude-config', () => {
       })
 
       expect(result.zcfManagedMcpServers).toEqual({ exa: hashConfigValue('zcf-key') })
+    })
+
+    it('should hash only supported string API environment values', () => {
+      expect(createConfigValueHashes({
+        ANTHROPIC_API_KEY: 'api-key',
+        ANTHROPIC_BASE_URL: 'https://example.com',
+        ANTHROPIC_MODEL: 42,
+        USER_SETTING: 'keep',
+      })).toEqual({
+        ANTHROPIC_API_KEY: hashConfigValue('api-key'),
+        ANTHROPIC_BASE_URL: hashConfigValue('https://example.com'),
+      })
     })
   })
 

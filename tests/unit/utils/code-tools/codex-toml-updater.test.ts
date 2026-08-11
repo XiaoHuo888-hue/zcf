@@ -9,7 +9,7 @@ vi.mock('../../../../src/utils/fs-operations', () => ({
 
 const { exists, readFile, writeFile } = await import('../../../../src/utils/fs-operations')
 const { hashConfigValue } = await import('../../../../src/utils/config-ownership')
-const { upsertCodexProvider } = await import('../../../../src/utils/code-tools/codex-toml-updater')
+const { upsertCodexMcpService, upsertCodexProvider } = await import('../../../../src/utils/code-tools/codex-toml-updater')
 
 const mockExists = vi.mocked(exists)
 const mockReadFile = vi.mocked(readFile)
@@ -75,5 +75,41 @@ temp_env_key = "PERSONAL_API_KEY"
 
     const writtenContent = mockWriteFile.mock.calls.at(-1)?.[1] as string
     expect(writtenContent).toContain(`# ZCF managed provider: custom-provider ${hashConfigValue('provider-secret')}`)
+  })
+
+  it('updates an existing provider marker when its managed credential changes', () => {
+    mockReadFile.mockReturnValue(`[model_providers.custom-provider]
+# ZCF managed provider: custom-provider ${hashConfigValue('old-secret')}
+name = "Custom Provider"
+`)
+
+    upsertCodexProvider('custom-provider', {
+      id: 'custom-provider',
+      name: 'Custom Provider',
+      baseUrl: 'https://example.com/v1',
+      wireApi: 'responses',
+      tempEnvKey: 'CUSTOM_PROVIDER_API_KEY',
+      requiresOpenaiAuth: false,
+    }, 'new-secret')
+
+    const writtenContent = mockWriteFile.mock.calls.at(-1)?.[1] as string
+    expect(writtenContent).toContain(`# ZCF managed provider: custom-provider ${hashConfigValue('new-secret')}`)
+  })
+
+  it('refreshes an existing Exa MCP ownership marker', () => {
+    mockReadFile.mockReturnValue(`[mcp_servers.exa]
+# ZCF managed MCP: exa ${hashConfigValue('old-key')}
+command = "npx"
+`)
+
+    upsertCodexMcpService('exa', {
+      id: 'exa',
+      command: 'npx',
+      args: ['-y', 'exa-mcp-server@latest'],
+      env: { EXA_API_KEY: 'new-key' },
+    })
+
+    const writtenContent = mockWriteFile.mock.calls.at(-1)?.[1] as string
+    expect(writtenContent).toContain(`# ZCF managed MCP: exa ${hashConfigValue('new-key')}`)
   })
 })

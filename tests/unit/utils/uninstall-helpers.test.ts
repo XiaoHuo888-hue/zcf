@@ -1,7 +1,18 @@
-import { describe, expect, it } from 'vitest'
-import { formatHomePath } from '../../../src/utils/uninstall-helpers'
+import { readFileSync } from 'node:fs'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { formatHomePath, readTextFile } from '../../../src/utils/uninstall-helpers'
+
+vi.mock('node:fs', () => ({
+  readFileSync: vi.fn(),
+}))
+
+const mockReadFileSync = vi.mocked(readFileSync)
 
 describe('uninstall helpers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
   describe('formatHomePath', () => {
     it('formats paths below a POSIX home directory', () => {
       expect(formatHomePath('/Users/mia/.codex/config.toml', '/Users/mia')).toBe('~/.codex/config.toml')
@@ -13,6 +24,26 @@ describe('uninstall helpers', () => {
 
     it('does not shorten a path sharing only a home prefix', () => {
       expect(formatHomePath('/Users/miami/.codex/config.toml', '/Users/mia')).toBe('/Users/miami/.codex/config.toml')
+    })
+  })
+
+  describe('readTextFile', () => {
+    it('returns file contents', () => {
+      mockReadFileSync.mockReturnValue('content')
+      expect(readTextFile('/tmp/file')).toBe('content')
+    })
+
+    it('treats missing files as absent and rethrows other errors', () => {
+      mockReadFileSync.mockImplementationOnce(() => {
+        throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+      })
+      expect(readTextFile('/tmp/missing')).toBeNull()
+
+      const error = new Error('permission denied')
+      mockReadFileSync.mockImplementationOnce(() => {
+        throw error
+      })
+      expect(() => readTextFile('/tmp/forbidden')).toThrow(error)
     })
   })
 })

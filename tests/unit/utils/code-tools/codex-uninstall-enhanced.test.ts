@@ -245,6 +245,62 @@ describe('runCodexUninstall - Enhanced Version', () => {
       expect(mockUninstaller.completeUninstall).not.toHaveBeenCalled()
       expect(mockUninstaller.customUninstall).not.toHaveBeenCalled()
     })
+
+    it('supports non-interactive complete and ZCF-only modes', async () => {
+      mockUninstaller.completeUninstall.mockResolvedValue({
+        success: true,
+        removed: [],
+        removedConfigs: [],
+        errors: [],
+        warnings: [],
+      })
+      mockUninstaller.uninstallZcfConfig.mockResolvedValue({
+        success: true,
+        removed: [],
+        removedConfigs: [],
+        errors: [],
+        warnings: [],
+      })
+      vi.mocked(promptBoolean).mockResolvedValue(true)
+
+      await runCodexUninstall({ mode: 'complete' })
+      await runCodexUninstall({ mode: 'zcf-only' })
+
+      expect(mockInquirerPrompt).not.toHaveBeenCalled()
+      expect(mockUninstaller.completeUninstall).toHaveBeenCalledTimes(1)
+      expect(mockUninstaller.uninstallZcfConfig).toHaveBeenCalledTimes(1)
+    })
+
+    it('supports non-interactive custom items and cancellation', async () => {
+      mockUninstaller.customUninstall.mockResolvedValue([
+        { success: true, removed: [], removedConfigs: [], errors: [], warnings: [] },
+      ])
+
+      await runCodexUninstall({ mode: 'custom', items: 'config, auth' })
+      expect(mockUninstaller.customUninstall).toHaveBeenCalledWith(['config', 'auth'])
+
+      await runCodexUninstall({ mode: 'custom', items: [] })
+      expect(mockConsoleLog).toHaveBeenCalledWith('mocked_codex:uninstallCancelled')
+    })
+
+    it('falls back to English for an invalid preferred language', async () => {
+      mockReadZcfConfig.mockReturnValueOnce({ preferredLang: 'invalid-language' } as any)
+      mockUninstaller.customUninstall.mockResolvedValue([
+        { success: true, removed: [], removedConfigs: [], errors: [], warnings: [] },
+      ])
+      await runCodexUninstall({ mode: 'custom', items: 'config', lang: 'invalid-language' as any })
+
+      expect(mockCodexUninstaller).toHaveBeenCalledWith('en')
+    })
+
+    it('cancels a non-interactive ZCF-only confirmation', async () => {
+      vi.mocked(promptBoolean).mockResolvedValue(false)
+
+      await runCodexUninstall({ mode: 'zcf' })
+
+      expect(mockUninstaller.uninstallZcfConfig).not.toHaveBeenCalled()
+      expect(mockConsoleLog).toHaveBeenCalledWith('mocked_codex:uninstallCancelled')
+    })
   })
 
   describe('custom uninstall mode', () => {

@@ -327,6 +327,341 @@ ZCF style content.\r
       expect(result.success).toBe(true)
       expect(mockMoveToTrash).toHaveBeenCalledWith('/home/user/.claude/output-styles/engineer-professional.md')
     })
+
+    it('handles ZCF preference cleanup when the file is absent or trashing fails', async () => {
+      const uninstaller = new ZcfUninstaller()
+
+      mockPathExists.mockResolvedValue(false as any)
+      const missingResult = await uninstaller.removeZcfConfig()
+      expect(missingResult.success).toBe(true)
+      expect(missingResult.warnings).toContain('uninstall:zcfConfigNotFound')
+
+      mockPathExists.mockResolvedValue(true as any)
+      mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
+      const failedResult = await uninstaller.removeZcfConfig()
+      expect(failedResult.success).toBe(false)
+      expect(failedResult.warnings).toContain('uninstall:zcfResourceTrashFailed')
+    })
+
+    it('reports preference cleanup read errors', async () => {
+      mockPathExists.mockRejectedValue(new Error('config access failed'))
+
+      const result = await new ZcfUninstaller().removeZcfConfig()
+
+      expect(result.success).toBe(false)
+      expect(result.errors).toContain('uninstall:zcfConfigRemovalFailed')
+    })
+
+    it('removes the complete template environment without an API marker', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.claude/settings.json')
+      mockReadJsonConfig.mockReturnValue({
+        env: {
+          DISABLE_TELEMETRY: '1',
+          DISABLE_ERROR_REPORTING: '1',
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+          MCP_TIMEOUT: '60000',
+        },
+      })
+
+      const result = await new ZcfUninstaller().removeZcfSettings()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.claude/settings.json', {})
+    })
+
+    it('removes marked status, permissions, and empty metadata fields', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => {
+        return filePath === '/home/user/.claude/settings.json' || filePath === '/home/user/.claude/config.json'
+      })
+      mockReadJsonConfig.mockImplementation((filePath: string) => {
+        if (filePath.endsWith('/config.json'))
+          return { primaryApiKey: 'zcf' }
+        return {
+          env: { DISABLE_TELEMETRY: '1' },
+          statusLine: { command: '~/.claude/ccline/ccline' },
+          permissions: { allow: ['Bash'] },
+          includeCoAuthoredBy: false,
+          hooks: {},
+        }
+      })
+
+      const result = await new ZcfUninstaller().removeZcfSettings()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.claude/settings.json', {})
+      expect(result.removedConfigs).toEqual(expect.arrayContaining([
+        'uninstall:zcfStatusLineRemoved',
+        'uninstall:zcfPermissionsRemoved',
+        'uninstall:zcfIncludeCoAuthoredByRemoved',
+        'uninstall:zcfHooksRemoved',
+      ]))
+    })
+
+    it('handles missing and unreadable Claude settings', async () => {
+      mockPathExists.mockResolvedValue(false as any)
+      const missingResult = await new ZcfUninstaller().removeZcfSettings()
+      expect(missingResult.success).toBe(true)
+      expect(missingResult.warnings).toContain('uninstall:settingsJsonNotFound')
+
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadJsonConfig.mockImplementation(() => {
+        throw new Error('settings read failed')
+      })
+      const errorResult = await new ZcfUninstaller().removeZcfSettings()
+      expect(errorResult.success).toBe(false)
+      expect(errorResult.errors).toContain('uninstall:zcfSettingsRemovalFailed')
+    })
+
+    it('matches canonical Claude MCP variants while preserving altered servers', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.claude.json')
+      mockReadJsonConfig.mockReturnValue({
+        mcpServers: {
+          'context7': {
+            command: 'npx',
+            args: ['-y', '@upstash/context7-mcp@latest'],
+            env: {},
+          },
+          'open-websearch': {
+            type: 'stdio',
+            command: 'cmd',
+            args: ['/c', 'npx', '-y', 'open-websearch@latest'],
+            env: {
+              MODE: 'stdio',
+              DEFAULT_SEARCH_ENGINE: 'duckduckgo',
+              ALLOWED_SEARCH_ENGINES: 'duckduckgo,bing,brave',
+            },
+          },
+          'mcp-deepwiki': {
+            type: 'http',
+            url: 'https://mcp.deepwiki.com/mcp',
+          },
+          'spec-workflow': {
+            command: 'npx',
+            args: ['-y', '@pimzino/spec-workflow-mcp@latest'],
+            extra: 'user-owned',
+          },
+          'personal': { command: 'custom' },
+        },
+        zcfManagedMcpServers: {
+          'context7': 'managed',
+          'open-websearch': 'managed',
+          'mcp-deepwiki': 'managed',
+          'spec-workflow': 'managed',
+        },
+      })
+
+      const result = await new ZcfUninstaller().removeZcfClaudeConfig()
+
+      expect(result.success).toBe(true)
+      expect(result.removedConfigs).toHaveLength(3)
+      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.claude.json', expect.objectContaining({
+        mcpServers: expect.objectContaining({
+          'spec-workflow': expect.anything(),
+          'personal': { command: 'custom' },
+        }),
+      }))
+    })
+
+    it('removes stale MCP ownership markers even when no server remains', async () => {
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadJsonConfig.mockReturnValue({ zcfManagedMcpServers: { context7: 'managed', personal: 'keep' } })
+
+      const result = await new ZcfUninstaller().removeZcfClaudeConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.claude.json', {
+        zcfManagedMcpServers: { personal: 'keep' },
+      })
+    })
+
+    it('handles missing and unreadable Claude MCP configuration', async () => {
+      mockPathExists.mockResolvedValue(false as any)
+      const missingResult = await new ZcfUninstaller().removeZcfClaudeConfig()
+      expect(missingResult.success).toBe(true)
+      expect(missingResult.warnings).toContain('uninstall:claudeJsonNotFound')
+
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadJsonConfig.mockImplementation(() => {
+        throw new Error('claude config read failed')
+      })
+      const errorResult = await new ZcfUninstaller().removeZcfClaudeConfig()
+      expect(errorResult.success).toBe(false)
+      expect(errorResult.errors).toContain('uninstall:zcfClaudeConfigRemovalFailed')
+    })
+
+    it('removes Claude marker metadata and handles marker errors', async () => {
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadJsonConfig.mockReturnValue({
+        primaryApiKey: 'zcf',
+        zcfManagedEnvHashes: { ANTHROPIC_API_KEY: 'hash' },
+        zcfManagedSettingsFields: ['hooks'],
+        userSetting: true,
+      })
+
+      const result = await new ZcfUninstaller().removeZcfClaudeVscConfig()
+
+      expect(result.success).toBe(true)
+      expect(result.removedConfigs).toContain('uninstall:zcfPrimaryApiKeyRemoved')
+      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.claude/config.json', { userSetting: true })
+
+      mockReadJsonConfig.mockImplementation(() => {
+        throw new Error('marker read failed')
+      })
+      const errorResult = await new ZcfUninstaller().removeZcfClaudeVscConfig()
+      expect(errorResult.success).toBe(false)
+      expect(errorResult.errors).toContain('uninstall:zcfClaudeMarkerRemovalFailed')
+    })
+
+    it('handles language-only Claude memory trash failures and read errors', async () => {
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadFileSync.mockReturnValue('Always respond in English\n')
+      mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
+
+      const failedResult = await new ZcfUninstaller().removeZcfClaudeMd()
+      expect(failedResult.success).toBe(false)
+      expect(failedResult.warnings).toContain('uninstall:zcfResourceTrashFailed')
+
+      mockReadFileSync.mockImplementation(() => {
+        throw new Error('CLAUDE.md read failed')
+      })
+      const errorResult = await new ZcfUninstaller().removeZcfClaudeMd()
+      expect(errorResult.success).toBe(false)
+      expect(errorResult.errors).toContain('uninstall:zcfClaudeMdRemovalFailed')
+    })
+
+    it('reports output style trash and read failures', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/engineer-professional.md'))
+      mockReadFileSync.mockReturnValue(`---
+name: engineer-professional
+---
+# Engineer Professional Output Style
+## Style Overview
+ZCF
+`)
+      mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
+
+      const failedResult = await new ZcfUninstaller().removeZcfOutputStyles()
+      expect(failedResult.success).toBe(false)
+      expect(failedResult.warnings).toContain('uninstall:zcfResourceTrashFailed')
+
+      mockReadFileSync.mockImplementation(() => {
+        throw new Error('style read failed')
+      })
+      const errorResult = await new ZcfUninstaller().removeZcfOutputStyles()
+      expect(errorResult.success).toBe(false)
+      expect(errorResult.errors).toContain('uninstall:zcfOutputStylesRemovalFailed')
+    })
+
+    it('removes legacy workflow commands and agents only when their content is owned', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.includes('/commands/') || filePath.includes('/agents/'))
+      mockReadFileSync.mockImplementation((filePath: any) => {
+        const normalizedPath = String(filePath)
+        const fileName = normalizedPath.split('/').pop() || ''
+        if (normalizedPath.includes('/agents/')) {
+          const name = fileName.replace(/\.md$/, '')
+          return `---\nname: ${name}\ncolor: blue\n---\nCLAUDE.md project planning\n`
+        }
+        if (fileName === 'workflow.md' && !normalizedPath.includes('/commands/zcf/'))
+          return 'structured six-phase workflow'
+        if (fileName === 'feat.md')
+          return '$ARGUMENTS\n## Core Workflow'
+        if (fileName === 'init-project.md')
+          return 'get-current-datetime'
+        if (fileName === 'bmad-init.md')
+          return '# /bmad-init Command'
+        return '# Claude Command: zcf workflow'
+      })
+
+      const result = await new ZcfUninstaller().removeZcfWorkflowArtifacts()
+
+      expect(result.success).toBe(true)
+      expect(result.removed).toContain('~/.claude/commands/workflow.md')
+      expect(result.removed).toContain('~/.claude/agents/init-architect.md')
+      expect(mockMoveToTrash.mock.calls.length).toBeGreaterThan(5)
+    })
+
+    it('preserves non-ZCF workflow artifacts and reports workflow errors', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/commands/workflow.md'))
+      mockReadFileSync.mockReturnValue('# User workflow\n')
+      const preservedResult = await new ZcfUninstaller().removeZcfWorkflowArtifacts()
+      expect(preservedResult.success).toBe(true)
+      expect(mockMoveToTrash).not.toHaveBeenCalled()
+
+      mockReadFileSync.mockImplementation(() => {
+        throw new Error('workflow read failed')
+      })
+      const errorResult = await new ZcfUninstaller().removeZcfWorkflowArtifacts()
+      expect(errorResult.success).toBe(false)
+      expect(errorResult.errors).toContain('uninstall:zcfWorkflowRemovalFailed')
+    })
+
+    it('reports global skill trash failures and filesystem errors', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/init-project') || filePath.endsWith('/init-project/SKILL.md'))
+      mockReadFileSync.mockReturnValue(`---
+name: init-project
+disable-model-invocation: true
+---
+`)
+      mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
+
+      const failedResult = await new ZcfUninstaller().removeZcfGlobalSkills()
+      expect(failedResult.success).toBe(false)
+      expect(failedResult.warnings).toContain('uninstall:zcfResourceTrashFailed')
+
+      mockPathExists.mockRejectedValue(new Error('skills check failed'))
+      const errorResult = await new ZcfUninstaller().removeZcfGlobalSkills()
+      expect(errorResult.success).toBe(false)
+      expect(errorResult.errors).toContain('uninstall:zcfSkillsRemovalFailed')
+    })
+
+    it('removes legacy preference files and reports legacy cleanup errors', async () => {
+      mockPathExists.mockResolvedValue(true as any)
+      const successResult = await new ZcfUninstaller().removeLegacyZcfConfigs()
+      expect(successResult.success).toBe(true)
+      expect(successResult.removed).toContain('~/.claude/.zcf-config.json')
+
+      mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
+      const failedResult = await new ZcfUninstaller().removeLegacyZcfConfigs()
+      expect(failedResult.success).toBe(false)
+
+      mockPathExists.mockRejectedValue(new Error('legacy check failed'))
+      const errorResult = await new ZcfUninstaller().removeLegacyZcfConfigs()
+      expect(errorResult.success).toBe(false)
+      expect(errorResult.errors).toContain('uninstall:zcfLegacyConfigRemovalFailed')
+    })
+
+    it('merges a failed ZCF-only result without losing component details', async () => {
+      const uninstaller = new ZcfUninstaller()
+      vi.spyOn(uninstaller, 'removeZcfSettings').mockResolvedValue({
+        success: false,
+        removed: [],
+        removedConfigs: [],
+        errors: ['settings failed'],
+        warnings: [],
+      })
+      vi.spyOn(uninstaller, 'removeZcfClaudeConfig').mockResolvedValue({
+        success: true,
+        removed: ['.claude.json'],
+        removedConfigs: ['MCP removed'],
+        errors: [],
+        warnings: ['warning'],
+      })
+      vi.spyOn(uninstaller, 'removeZcfClaudeVscConfig').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
+      vi.spyOn(uninstaller, 'removeZcfClaudeMd').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
+      vi.spyOn(uninstaller, 'removeZcfOutputStyles').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
+      vi.spyOn(uninstaller, 'removeZcfWorkflowArtifacts').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
+      vi.spyOn(uninstaller, 'removeZcfGlobalSkills').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
+      vi.spyOn(uninstaller, 'removeZcfConfig').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
+      vi.spyOn(uninstaller, 'removeLegacyZcfConfigs').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
+
+      const result = await uninstaller.uninstallZcfConfig()
+
+      expect(result.success).toBe(false)
+      expect(result.removed).toEqual(['.claude.json'])
+      expect(result.removedConfigs).toEqual(['MCP removed'])
+      expect(result.errors).toEqual(['settings failed'])
+      expect(result.warnings).toEqual(['warning'])
+    })
   })
 
   describe('codex', () => {
@@ -813,6 +1148,242 @@ User-owned content.
       expect(result.success).toBe(true)
       expect(uninstallCliPackage).not.toHaveBeenCalled()
       expect(removeBackups).not.toHaveBeenCalled()
+    })
+
+    it('handles complete system prompt removal outcomes', async () => {
+      const uninstaller = new CodexUninstaller()
+
+      mockPathExists.mockResolvedValue(true as any)
+      const successResult = await uninstaller.removeSystemPrompt()
+      expect(successResult.success).toBe(true)
+      expect(successResult.removed).toEqual(['AGENTS.md'])
+
+      mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
+      const failedResult = await uninstaller.removeSystemPrompt()
+      expect(failedResult.success).toBe(false)
+      expect(failedResult.warnings).toContain('codex:resourceTrashFailed')
+
+      mockPathExists.mockResolvedValue(false as any)
+      const missingResult = await uninstaller.removeSystemPrompt()
+      expect(missingResult.success).toBe(true)
+      expect(missingResult.warnings).toContain('codex:systemPromptNotFound')
+
+      mockPathExists.mockRejectedValue(new Error('agents check failed'))
+      const errorResult = await uninstaller.removeSystemPrompt()
+      expect(errorResult.success).toBe(false)
+      expect(errorResult.errors).toContain('codex:systemPromptRemovalFailed')
+    })
+
+    it('handles ZCF system prompt cleanup failures and plain language directives', async () => {
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadFileSync.mockReturnValue(markZcfSystemPrompt('# ZCF prompt\n'))
+      mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
+
+      const failedResult = await new CodexUninstaller().removeZcfSystemPrompt()
+      expect(failedResult.success).toBe(false)
+      expect(failedResult.warnings).toContain('codex:zcfResourceTrashFailed')
+
+      mockMoveToTrash.mockResolvedValue([{ success: true, path: 'test' }])
+      mockReadFileSync.mockReturnValue('# User prompt\n\n**Most Important:Always respond in English**\n')
+      const directiveResult = await new CodexUninstaller().removeZcfSystemPrompt()
+      expect(directiveResult.success).toBe(true)
+      expect(directiveResult.removedConfigs).toContain('codex:zcfLanguageDirectiveRemoved')
+
+      mockPathExists.mockResolvedValue(false as any)
+      const missingResult = await new CodexUninstaller().removeZcfSystemPrompt()
+      expect(missingResult.success).toBe(true)
+      expect(missingResult.warnings).toContain('codex:systemPromptNotFound')
+
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadFileSync.mockImplementation(() => {
+        throw new Error('prompt read failed')
+      })
+      const errorResult = await new CodexUninstaller().removeZcfSystemPrompt()
+      expect(errorResult.success).toBe(false)
+      expect(errorResult.errors).toContain('codex:zcfSystemPromptRemovalFailed')
+    })
+
+    it('handles complete workflow removal outcomes', async () => {
+      const uninstaller = new CodexUninstaller()
+      mockPathExists.mockResolvedValue(true as any)
+      const successResult = await uninstaller.removeWorkflow()
+      expect(successResult.success).toBe(true)
+      expect(successResult.removed).toEqual(['prompts/'])
+
+      mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
+      const failedResult = await uninstaller.removeWorkflow()
+      expect(failedResult.success).toBe(false)
+      expect(failedResult.warnings).toContain('codex:resourceTrashFailed')
+
+      mockPathExists.mockResolvedValue(false as any)
+      const missingResult = await uninstaller.removeWorkflow()
+      expect(missingResult.success).toBe(true)
+      expect(missingResult.warnings).toContain('codex:workflowNotFound')
+
+      mockPathExists.mockRejectedValue(new Error('workflow check failed'))
+      const errorResult = await uninstaller.removeWorkflow()
+      expect(errorResult.success).toBe(false)
+      expect(errorResult.errors).toContain('codex:workflowRemovalFailed')
+    })
+
+    it('recognizes all legacy Codex prompt templates and reports trash failures', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/prompts') || filePath.includes('/prompts/'))
+      mockReadFileSync.mockImplementation((filePath: any) => {
+        const fileName = String(filePath).split('/').pop() || ''
+        if (fileName === 'feat.md')
+          return '$ARGUMENTS\n## Core Workflow'
+        if (fileName === 'init-project.md')
+          return 'init-architect'
+        if (fileName === 'bmad-init.md')
+          return '# /bmad-init Command'
+        return '/zcf:workflow task'
+      })
+
+      const successResult = await new CodexUninstaller().removeZcfWorkflow()
+      expect(successResult.success).toBe(true)
+      expect(successResult.removed.length).toBeGreaterThan(5)
+
+      mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
+      const failedResult = await new CodexUninstaller().removeZcfWorkflow()
+      expect(failedResult.success).toBe(false)
+      expect(failedResult.warnings).toContain('codex:zcfResourceTrashFailed')
+    })
+
+    it('handles missing and unreadable legacy Codex prompts', async () => {
+      mockPathExists.mockResolvedValue(false as any)
+      const missingResult = await new CodexUninstaller().removeZcfWorkflow()
+      expect(missingResult.success).toBe(true)
+      expect(missingResult.warnings).toContain('codex:workflowNotFound')
+
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/prompts') || filePath.includes('/prompts/'))
+      mockReadFileSync.mockImplementation(() => {
+        throw new Error('prompt scan failed')
+      })
+      const errorResult = await new CodexUninstaller().removeZcfWorkflow()
+      expect(errorResult.success).toBe(false)
+      expect(errorResult.errors).toContain('codex:zcfWorkflowRemovalFailed')
+    })
+
+    it('handles Codex managed config absence, auth preservation, and write errors', async () => {
+      mockPathExists.mockResolvedValue(false as any)
+      const missingResult = await new CodexUninstaller().removeZcfManagedConfig()
+      expect(missingResult.success).toBe(true)
+      expect(missingResult.warnings).toContain('codex:configNotFound')
+
+      const configContent = `model_provider = "zcf-provider"
+
+[model_providers.zcf-provider]
+# ZCF managed provider: zcf-provider ${hashConfigValue('old-secret')}
+temp_env_key = "ZCF_PROVIDER_API_KEY"
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml') || filePath.endsWith('/auth.json'))
+      mockReadFileSync.mockReturnValue(configContent)
+      mockReadJsonConfig.mockReturnValue({ ZCF_PROVIDER_API_KEY: 'changed-by-user', OPENAI_API_KEY: 'user-openai' })
+      const preservedResult = await new CodexUninstaller().removeZcfManagedConfig()
+      expect(preservedResult.success).toBe(true)
+      expect(mockWriteJsonConfig).not.toHaveBeenCalled()
+
+      mockReadJsonConfig.mockReturnValue({ ZCF_PROVIDER_API_KEY: 'old-secret', OPENAI_API_KEY: 'old-secret' })
+      mockWriteJsonConfig.mockImplementation(() => {
+        throw new Error('auth write failed')
+      })
+      const errorResult = await new CodexUninstaller().removeZcfManagedConfig()
+      expect(errorResult.success).toBe(false)
+      expect(errorResult.errors).toContain('codex:zcfConfigRemovalFailed')
+    })
+
+    it('matches Codex MCP URL, Windows command, env, and invalid-shape branches', async () => {
+      const configContent = `[mcp_servers.mcp-deepwiki]
+# ZCF managed MCP: mcp-deepwiki
+url = "https://mcp.deepwiki.com/mcp"
+startup_timeout_sec = 30
+
+[mcp_servers.open-websearch]
+# ZCF managed MCP: open-websearch
+command = "npx"
+args = ["-y", "open-websearch@latest"]
+env = {MODE = "stdio", DEFAULT_SEARCH_ENGINE = "duckduckgo", ALLOWED_SEARCH_ENGINES = "duckduckgo,bing,brave"}
+
+[mcp_servers.context7]
+# ZCF managed MCP: context7
+command = "cmd"
+args = ["/c", "npx", "-y", "@upstash/context7-mcp@latest"]
+env = {}
+
+[mcp_servers.spec-workflow]
+# ZCF managed MCP: spec-workflow
+command = "npx"
+args = ["-y", "@pimzino/spec-workflow-mcp@latest"]
+startup_timeout_sec = 99
+
+[mcp_servers.Playwright]
+# ZCF managed MCP: Playwright
+command = "npx"
+args = ["-y", "@playwright/mcp@latest"]
+extra = "keep"
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml'))
+      mockReadFileSync.mockReturnValue(configContent)
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      const writtenContent = mockWriteFileSync.mock.calls.at(-1)?.[1] as string
+      expect(writtenContent).toContain('[mcp_servers.spec-workflow]')
+      expect(writtenContent).toContain('[mcp_servers.Playwright]')
+      expect(writtenContent).not.toContain('[mcp_servers.mcp-deepwiki]')
+      expect(writtenContent).not.toContain('[mcp_servers.open-websearch]')
+      expect(writtenContent).not.toContain('[mcp_servers.context7]')
+    })
+
+    it('removes owned Codex global skills and preference files safely', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/workflow') || filePath.endsWith('/workflow/SKILL.md') || filePath.includes('.ufomiao/zcf') || filePath.includes('.zcf-config'))
+      mockReadFileSync.mockReturnValue(`---
+name: workflow
+disable-model-invocation: true
+---
+`)
+      const skillResult = await new CodexUninstaller().removeZcfGlobalSkills()
+      expect(skillResult.success).toBe(true)
+      expect(skillResult.removed).toContain('~/.agents/skills/workflow/')
+
+      const configResult = await new CodexUninstaller().removeZcfGlobalConfig()
+      expect(configResult.success).toBe(true)
+      expect(configResult.removed.length).toBeGreaterThan(0)
+
+      mockMoveToTrash.mockResolvedValue([{ success: false, path: 'test' }])
+      const failedResult = await new CodexUninstaller().removeZcfGlobalConfig()
+      expect(failedResult.success).toBe(false)
+      expect(failedResult.warnings).toContain('codex:zcfResourceTrashFailed')
+    })
+
+    it('reports global Codex skill and preference filesystem errors', async () => {
+      mockPathExists.mockRejectedValue(new Error('global skill check failed'))
+      const skillError = await new CodexUninstaller().removeZcfGlobalSkills()
+      expect(skillError.success).toBe(false)
+      expect(skillError.errors).toContain('codex:zcfSkillsRemovalFailed')
+
+      mockPathExists.mockRejectedValue(new Error('global config check failed'))
+      const configError = await new CodexUninstaller().removeZcfGlobalConfig()
+      expect(configError.success).toBe(false)
+      expect(configError.errors).toContain('codex:zcfGlobalConfigRemovalFailed')
+    })
+
+    it('merges Codex ZCF component failures into the final result', async () => {
+      const uninstaller = new CodexUninstaller()
+      vi.spyOn(uninstaller, 'removeZcfManagedConfig').mockResolvedValue({ success: false, removed: [], removedConfigs: [], errors: ['config failed'], warnings: [] })
+      vi.spyOn(uninstaller, 'removeZcfSystemPrompt').mockResolvedValue({ success: true, removed: ['AGENTS.md'], removedConfigs: [], errors: [], warnings: [] })
+      vi.spyOn(uninstaller, 'removeZcfWorkflow').mockResolvedValue({ success: true, removed: [], removedConfigs: ['workflow'], errors: [], warnings: ['warning'] })
+      vi.spyOn(uninstaller, 'removeZcfGlobalSkills').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
+      vi.spyOn(uninstaller, 'removeZcfGlobalConfig').mockResolvedValue({ success: true, removed: [], removedConfigs: [], errors: [], warnings: [] })
+
+      const result = await uninstaller.uninstallZcfConfig()
+
+      expect(result.success).toBe(false)
+      expect(result.removed).toEqual(['AGENTS.md'])
+      expect(result.removedConfigs).toEqual(['workflow'])
+      expect(result.errors).toEqual(['config failed'])
+      expect(result.warnings).toEqual(['warning'])
     })
   })
 })

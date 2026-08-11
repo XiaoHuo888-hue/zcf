@@ -395,6 +395,39 @@ describe('claudeCodeConfigManager', () => {
       expect(writtenSettings.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBeUndefined()
       expect(writtenSettings.env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBeUndefined()
     })
+
+    it('模型配置应写入所有指定的模型环境变量并记录为ZCF管理项', async () => {
+      mockReadJsonConfig.mockImplementationOnce(() => ({ env: { CUSTOM_ENV: 'keep' } }))
+      let writtenSettings: any
+      mockWriteJsonConfig.mockImplementationOnce((_path, data) => {
+        writtenSettings = data
+      })
+
+      await ClaudeCodeConfigManager.applyProfileSettings({
+        id: 'models',
+        name: 'Models',
+        authType: 'api_key',
+        apiKey: 'sk-models',
+        primaryModel: 'claude-primary',
+        defaultHaikuModel: 'claude-haiku',
+        defaultSonnetModel: 'claude-sonnet',
+        defaultOpusModel: 'claude-opus',
+      })
+
+      expect(writtenSettings.env).toMatchObject({
+        CUSTOM_ENV: 'keep',
+        ANTHROPIC_MODEL: 'claude-primary',
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku',
+        ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet',
+        ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus',
+      })
+      expect(mockSetPrimaryApiKey).toHaveBeenCalledWith(expect.objectContaining({
+        ANTHROPIC_MODEL: 'claude-primary',
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku',
+        ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet',
+        ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus',
+      }))
+    })
   })
 
   describe('addProfile', () => {
