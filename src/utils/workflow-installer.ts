@@ -1,7 +1,7 @@
 import type { CodeToolType, SupportedLang } from '../constants'
 import type { WorkflowConfig, WorkflowInstallResult, WorkflowType } from '../types/workflow'
 import { existsSync } from 'node:fs'
-import { copyFile, mkdir, rm } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import ansis from 'ansis'
 import inquirer from 'inquirer'
@@ -9,6 +9,7 @@ import { dirname, join } from 'pathe'
 import { getOrderedWorkflows, getWorkflowConfig } from '../config/workflows'
 import { CLAUDE_DIR, DEFAULT_CODE_TOOL_TYPE } from '../constants'
 import { ensureI18nInitialized, i18n } from '../i18n'
+import { isZcfResourceContent, markZcfResourceContent } from './config-ownership'
 import { installSkills } from './skills-installer'
 
 function getRootDir(): string {
@@ -148,6 +149,9 @@ async function installWorkflowWithDependencies(
       if (existsSync(agentSource)) {
         try {
           await copyFile(agentSource, agentDest)
+          const agentContent = await readFile(agentDest, 'utf8')
+          if (typeof agentContent === 'string' && !isZcfResourceContent(agentContent))
+            await writeFile(agentDest, markZcfResourceContent(agentContent), 'utf8')
           result.installedAgents.push(agent.filename)
           console.log(ansis.gray(`  ✔ ${i18n.t('workflow:installedAgent')}: zcf/${config.category}/${agent.filename}`))
         }

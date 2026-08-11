@@ -7,6 +7,9 @@ vi.mock('node:fs')
 vi.mock('tinyexec')
 vi.mock('../../../src/utils/fs-operations', () => ({
   ensureDir: vi.fn(),
+  exists: vi.fn(() => false),
+  readFile: vi.fn(() => '{}'),
+  writeFile: vi.fn(),
 }))
 vi.mock('../../../src/utils/platform', () => ({
   getPlatform: vi.fn().mockReturnValue('macos'),

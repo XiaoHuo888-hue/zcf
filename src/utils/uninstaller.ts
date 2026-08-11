@@ -1,6 +1,6 @@
 import type { SupportedLang } from '../constants'
 // Usage: Read and update uninstall settings and memory files while preserving user data.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { pathExists } from 'fs-extra'
 import { join } from 'pathe'
@@ -13,7 +13,13 @@ import { getAllWorkflowSkillNames } from '../config/workflows'
 import { LEGACY_ZCF_CONFIG_FILES, SETTINGS_FILE, ZCF_CONFIG_FILE } from '../constants'
 import { i18n } from '../i18n'
 // Usage: Match sensitive values to ZCF ownership fingerprints during cleanup.
-import { hashConfigValue, ZCF_API_ENV_KEYS } from './config-ownership'
+import {
+  hashConfigValue,
+  isZcfLanguageDirectiveContent,
+  isZcfResourceContent,
+  stripZcfLanguageDirective,
+  ZCF_API_ENV_KEYS,
+} from './config-ownership'
 import { readJsonConfig, writeJsonConfig } from './json-config'
 import { moveToTrash } from './trash'
 // Usage: Preserve user content while identifying ZCF-owned uninstall artifacts.
@@ -210,18 +216,6 @@ function isZcfLegacyAgent(filePath: string, content: string): boolean {
 
   return /^color:[ \t]*\S+/im.test(content)
     && /CLAUDE\.md|project planning|UI\/UX|date command|当前时间/i.test(content)
-}
-
-function isZcfLanguageOnlyClaudeMd(content: string): boolean {
-  return /^Always respond in [^\r\n]+$/i.test(content.trim())
-}
-
-function stripZcfLanguageDirective(content: string): string | null {
-  const directive = content.match(/^Always respond in [^\r\n]+(?:\r?\n|\r)/i)
-  if (!directive)
-    return null
-
-  return content.slice(directive[0].length).replace(/^(?:\r?\n|\r)/, '')
 }
 
 function getZcfTrashWarning(resource: string, error: string): string {
@@ -772,13 +766,14 @@ export class ZcfUninstaller {
           ? claudeVscConfig.zcfManagedSettingsFields.filter((field): field is string => typeof field === 'string')
           : [],
       )
+      const zcfManagedSettingsHashes = asRecord(claudeVscConfig?.zcfManagedSettingsHashes)
       const env = asRecord(settings.env)
       const hasCompleteTemplateEnv = env !== null
         && Object.entries(ZCF_TEMPLATE_ENV_VALUES).every(([key, value]) => env[key] === value)
 
       if (env) {
         for (const key of Object.keys(env)) {
-          const isTemplateValue = (hasZcfApiMarker || hasCompleteTemplateEnv)
+          const isTemplateValue = hasCompleteTemplateEnv
             && Object.prototype.hasOwnProperty.call(ZCF_TEMPLATE_ENV_VALUES, key)
             && env[key] === ZCF_TEMPLATE_ENV_VALUES[key]
           const isMarkedApiValue = hasZcfApiMarker
@@ -809,7 +804,16 @@ export class ZcfUninstaller {
       }
 
       const statusLine = asRecord(settings.statusLine)
-      if (statusLine?.command === '~/.claude/ccline/ccline') {
+      const statusLineHash = typeof zcfManagedSettingsHashes?.statusLine === 'string'
+        ? zcfManagedSettingsHashes.statusLine
+        : null
+      const statusLineFingerprintMatches = statusLineHash !== null
+        && statusLine !== null
+        && statusLineHash === hashConfigValue(JSON.stringify(statusLine))
+      if (statusLine?.command === '~/.claude/ccline/ccline'
+        && zcfManagedSettingsFields.has('statusLine')
+        && (statusLineFingerprintMatches
+          || (statusLineHash === null && Object.keys(statusLine).length === 1))) {
         delete settings.statusLine
         result.removedConfigs.push(i18n.t('uninstall:zcfStatusLineRemoved'))
         modified = true
@@ -820,8 +824,7 @@ export class ZcfUninstaller {
         const allow = Array.isArray(permissions.allow) ? permissions.allow as unknown[] : null
         if (allow) {
           const zcfPermissions = new Set<string>(ZCF_PERMISSION_ALLOW)
-          const hasCompleteTemplatePermissions = ZCF_PERMISSION_ALLOW.every(permission => allow.includes(permission))
-          if (hasZcfApiMarker || hasCompleteTemplatePermissions) {
+          if (zcfManagedSettingsFields.has('permissions')) {
             const filteredAllow = allow.filter((permission: unknown) => {
               return typeof permission !== 'string' || !zcfPermissions.has(permission)
             })
@@ -834,7 +837,7 @@ export class ZcfUninstaller {
               modified = true
             }
           }
-          if ((hasZcfApiMarker || hasCompleteTemplatePermissions)
+          if (zcfManagedSettingsFields.has('permissions')
             && Object.keys(permissions).length === 0) {
             delete settings.permissions
             modified = true
@@ -842,7 +845,7 @@ export class ZcfUninstaller {
         }
       }
 
-      if ((hasZcfApiMarker || zcfManagedSettingsFields.has('includeCoAuthoredBy'))
+      if (zcfManagedSettingsFields.has('includeCoAuthoredBy')
         && settings.includeCoAuthoredBy === false) {
         delete settings.includeCoAuthoredBy
         result.removedConfigs.push(i18n.t('uninstall:zcfIncludeCoAuthoredByRemoved'))
@@ -850,7 +853,7 @@ export class ZcfUninstaller {
       }
 
       const hooks = asRecord(settings.hooks)
-      if ((hasZcfApiMarker || zcfManagedSettingsFields.has('hooks'))
+      if (zcfManagedSettingsFields.has('hooks')
         && hooks && Object.keys(hooks).length === 0) {
         delete settings.hooks
         result.removedConfigs.push(i18n.t('uninstall:zcfHooksRemoved'))
@@ -961,11 +964,14 @@ export class ZcfUninstaller {
       const config = readJsonConfig<Record<string, unknown>>(vscConfigPath) || {}
       const hasPrimaryApiMarker = config.primaryApiKey === 'zcf'
       const hasOwnershipMetadata = Array.isArray(config.zcfManagedSettingsFields)
+        || asRecord(config.zcfManagedSettingsHashes) !== null
         || asRecord(config.zcfManagedEnvHashes) !== null
       if (hasPrimaryApiMarker || hasOwnershipMetadata) {
-        delete config.primaryApiKey
+        if (hasPrimaryApiMarker)
+          delete config.primaryApiKey
         delete config.zcfManagedEnvHashes
         delete config.zcfManagedSettingsFields
+        delete config.zcfManagedSettingsHashes
         writeJsonConfig(vscConfigPath, config)
         if (hasPrimaryApiMarker)
           result.removedConfigs.push(i18n.t('uninstall:zcfPrimaryApiKeyRemoved'))
@@ -995,7 +1001,7 @@ export class ZcfUninstaller {
 
       const content = String(readFileSync(claudeMdPath, 'utf8'))
       let cleanupFailed = false
-      if (isZcfLanguageOnlyClaudeMd(content)) {
+      if (isZcfLanguageDirectiveContent(content)) {
         const trashResult = await moveToTrash(claudeMdPath)
         if (!trashResult[0]?.success) {
           cleanupFailed = true
@@ -1094,9 +1100,11 @@ export class ZcfUninstaller {
 
         const content = readTextFile(filePath)
         const isAgent = filePath.includes('/agents/')
-        const isOwned = content !== null && (isAgent
-          ? isZcfLegacyAgent(filePath, content)
-          : isZcfLegacyCommand(filePath, content))
+        const isOwned = content !== null
+          && (isAgent
+            ? isZcfLegacyAgent(filePath, content)
+            : isZcfLegacyCommand(filePath, content))
+          && isZcfResourceContent(content)
         if (!isOwned)
           continue
 
@@ -1146,6 +1154,10 @@ export class ZcfUninstaller {
 
           const skillContent = readTextFile(skillFile)
           if (!skillContent || !isZcfSkillContent(skillName, skillContent))
+            continue
+
+          const entries = readdirSync(skillPath)
+          if (entries.some(entry => entry !== 'SKILL.md'))
             continue
 
           const trashResult = await moveToTrash(skillPath)

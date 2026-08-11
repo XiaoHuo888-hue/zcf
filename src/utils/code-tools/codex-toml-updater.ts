@@ -109,6 +109,7 @@ export function updateCodexApiFields(fields: {
 
   if (fields.model !== undefined) {
     content = updateTopLevelTomlField(content, 'model', fields.model)
+    content = updateTopLevelOwnershipMarker(content, 'model', fields.model)
   }
 
   if (fields.modelProvider !== undefined) {
@@ -118,13 +119,46 @@ export function updateCodexApiFields(fields: {
       fields.modelProvider,
       { commented: fields.modelProviderCommented },
     )
+    content = updateTopLevelOwnershipMarker(content, 'model_provider', fields.modelProvider)
   }
 
   writeFile(CODEX_CONFIG_FILE, content)
 }
 
 const ZCF_PROVIDER_MARKER_PREFIX = '# ZCF managed provider:'
+const ZCF_PROVIDER_SNAPSHOT_PREFIX = '# ZCF managed provider snapshot:'
+const ZCF_TOP_LEVEL_MARKER_PREFIX = '# ZCF managed top-level:'
 const ZCF_MCP_MARKER_PREFIX = '# ZCF managed MCP:'
+
+function updateTopLevelOwnershipMarker(content: string, field: string, value: string | null): string {
+  const firstSectionMatch = content.match(/^\[/m)
+  const topLevelEnd = firstSectionMatch?.index ?? content.length
+  let topLevel = content.slice(0, topLevelEnd)
+  const rest = content.slice(topLevelEnd)
+  const markerPattern = new RegExp(`^${escapeRegex(ZCF_TOP_LEVEL_MARKER_PREFIX)}\\s*${escapeRegex(field)}\\s+[a-f0-9]{64}\\s*$`, 'im')
+
+  if (value === null) {
+    topLevel = topLevel.replace(markerPattern, '').replace(/\n{3,}/g, '\n\n')
+  }
+  else {
+    const marker = `${ZCF_TOP_LEVEL_MARKER_PREFIX} ${field} ${hashConfigValue(value)}`
+    if (markerPattern.test(topLevel)) {
+      topLevel = topLevel.replace(markerPattern, marker)
+    }
+    else {
+      const fieldPattern = new RegExp(`^(#\\s*)?${escapeRegex(field)}\\s*=`, 'm')
+      const fieldMatch = fieldPattern.exec(topLevel)
+      if (fieldMatch && fieldMatch.index !== undefined) {
+        topLevel = `${topLevel.slice(0, fieldMatch.index)}${marker}\n${topLevel.slice(fieldMatch.index)}`
+      }
+      else {
+        topLevel = `${topLevel.trimEnd()}\n${marker}\n`
+      }
+    }
+  }
+
+  return topLevel + rest
+}
 
 function getMcpSectionBounds(content: string, serviceId: string): { start: number, end: number } | null {
   const lines = content.split('\n')
@@ -205,6 +239,36 @@ function ensureZcfProviderMarker(content: string, providerId: string, managedCre
   return lines.join('\n')
 }
 
+function ensureZcfProviderSnapshotMarker(content: string, providerId: string): string {
+  const bounds = getProviderSectionBounds(content, providerId)
+  if (!bounds)
+    return content
+
+  const lines = content.split('\n')
+  const isOwnershipMarker = (line: string): boolean => {
+    const trimmed = line.trim()
+    return new RegExp(`^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}(?:\\s+[a-f0-9]{64})?\\s*$`, 'i').test(trimmed)
+      || new RegExp(`^${escapeRegex(ZCF_PROVIDER_SNAPSHOT_PREFIX)}\\s*${escapeRegex(providerId)}(?:\\s+[a-f0-9]{64})?\\s*$`, 'i').test(trimmed)
+  }
+  const body = lines.slice(bounds.start + 1, bounds.end)
+    .filter(line => !isOwnershipMarker(line))
+    .join('\n')
+    .trim()
+  const marker = `${ZCF_PROVIDER_SNAPSHOT_PREFIX} ${providerId} ${hashConfigValue(body)}`
+  const markerPattern = new RegExp(
+    `^${escapeRegex(ZCF_PROVIDER_SNAPSHOT_PREFIX)}\\s*${escapeRegex(providerId)}(?:\\s+[a-f0-9]{64})?\\s*$`,
+    'i',
+  )
+  const markerIndex = lines.findIndex((line, index) => index >= bounds.start
+    && index < bounds.end
+    && markerPattern.test(line.trim()))
+  if (markerIndex >= 0)
+    lines[markerIndex] = marker
+  else
+    lines.splice(bounds.start + 1, 0, marker)
+  return lines.join('\n')
+}
+
 /**
  * Add or update a provider section in Codex config
  * Only modifies: model_providers.{providerId}
@@ -249,6 +313,8 @@ export function upsertCodexProvider(
   // for ZCF-managed configuration.
   if (!existingSection || hasZcfMarker)
     content = ensureZcfProviderMarker(content, providerId, managedCredential)
+  if (!existingSection || hasZcfMarker)
+    content = ensureZcfProviderSnapshotMarker(content, providerId)
 
   writeFile(CODEX_CONFIG_FILE, content)
 }

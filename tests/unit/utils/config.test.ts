@@ -17,6 +17,7 @@ import {
   updateCustomModel,
   updateDefaultModel,
 } from '../../../src/utils/config'
+import { markZcfLanguageDirective } from '../../../src/utils/config-ownership'
 import * as fsOps from '../../../src/utils/fs-operations'
 import * as jsonConfig from '../../../src/utils/json-config'
 import * as permissionCleaner from '../../../src/utils/permission-cleaner'
@@ -591,7 +592,7 @@ describe('config utilities', () => {
 
       expect(fsOps.writeFile).toHaveBeenCalledWith(
         join(CLAUDE_DIR, 'CLAUDE.md'),
-        'Always respond in Chinese-simplified',
+        markZcfLanguageDirective('Always respond in Chinese-simplified'),
       )
     })
 
@@ -600,7 +601,7 @@ describe('config utilities', () => {
 
       expect(fsOps.writeFile).toHaveBeenCalledWith(
         join(CLAUDE_DIR, 'CLAUDE.md'),
-        'Always respond in French',
+        markZcfLanguageDirective('Always respond in French'),
       )
     })
   })

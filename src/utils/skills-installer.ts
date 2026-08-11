@@ -1,5 +1,9 @@
 import type { CodeToolType } from '../constants'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'pathe'
 import { exec } from 'tinyexec'
+import { isZcfResourceContent, markZcfResourceContent } from './config-ownership'
 
 /**
  * Maps ZCF code tool types to skills CLI agent identifiers.
@@ -22,6 +26,28 @@ export interface SkillsInstallResult {
   success: boolean
   installedSkills: string[]
   errors: string[]
+}
+
+function markInstalledGlobalSkills(skillNames: string[], agent: CodeToolType): void {
+  const roots = agent === 'claude-code'
+    ? [join(homedir(), '.agents', 'skills'), join(homedir(), '.claude', 'skills')]
+    : [join(homedir(), '.agents', 'skills')]
+
+  for (const root of roots) {
+    for (const skillName of skillNames) {
+      const skillFile = join(root, skillName, 'SKILL.md')
+      if (!existsSync(skillFile))
+        continue
+      try {
+        const content = readFileSync(skillFile, 'utf8')
+        if (!isZcfResourceContent(content))
+          writeFileSync(skillFile, markZcfResourceContent(content), 'utf8')
+      }
+      catch {
+        // The CLI already reported installation success; leave unreadable files untouched.
+      }
+    }
+  }
 }
 
 /**
@@ -59,6 +85,8 @@ export async function installSkills(options: SkillsInstallOptions): Promise<Skil
 
   try {
     await exec('npx', args)
+    if (global)
+      markInstalledGlobalSkills(skillNames, agent)
     result.installedSkills.push(...skillNames)
   }
   catch (error) {

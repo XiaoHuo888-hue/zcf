@@ -8,6 +8,7 @@ import {
   fixWindowsMcpConfig,
   getMcpConfigPath,
   manageApiKeyApproval,
+  markZcfSettingsField,
   mergeMcpServers,
   readMcpConfig,
   removeApiKeyFromRejected,
@@ -674,6 +675,30 @@ describe('claude-config', () => {
       expect(consoleSpy).toHaveBeenCalled()
 
       consoleSpy.mockRestore()
+    })
+  })
+
+  describe('markZcfSettingsField', () => {
+    it('records field ownership and an optional value fingerprint', () => {
+      const statusLine = {
+        type: 'command' as const,
+        command: '~/.claude/ccline/ccline',
+        padding: 0,
+      }
+      mockJsonConfig.readJsonConfig.mockReturnValue({
+        zcfManagedSettingsFields: ['hooks'],
+        zcfManagedSettingsHashes: { hooks: 'existing-hash' },
+      })
+
+      markZcfSettingsField('statusLine', statusLine)
+
+      expect(mockJsonConfig.writeJsonConfig).toHaveBeenCalledWith('/test/.claude/config.json', {
+        zcfManagedSettingsFields: ['hooks', 'statusLine'],
+        zcfManagedSettingsHashes: {
+          hooks: 'existing-hash',
+          statusLine: hashConfigValue(JSON.stringify(statusLine)),
+        },
+      })
     })
   })
 })

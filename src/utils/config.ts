@@ -10,6 +10,7 @@ import { dirname, join } from 'pathe'
 import { AI_OUTPUT_LANGUAGES, CLAUDE_DIR, CLAUDE_VSC_CONFIG_FILE, SETTINGS_FILE } from '../constants'
 import { ensureI18nInitialized, i18n } from '../i18n'
 import { addCompletedOnboarding, setPrimaryApiKey } from './claude-config'
+import { markZcfLanguageDirective } from './config-ownership'
 import { clearModelEnv, MODEL_ENV_KEYS } from './config.model-keys'
 import {
   copyDir,
@@ -396,8 +397,9 @@ export function applyAiLanguageDirective(aiOutputLang: AiOutputLanguage | string
     directive = `Always respond in ${aiOutputLang}`
   }
 
-  // Write to CLAUDE.md file directly without markers
-  writeFile(claudeFile, directive)
+  // Keep an ownership fingerprint so ZCF-only uninstall can distinguish this
+  // directive from a user-authored CLAUDE.md file.
+  writeFile(claudeFile, markZcfLanguageDirective(directive))
 }
 
 /**

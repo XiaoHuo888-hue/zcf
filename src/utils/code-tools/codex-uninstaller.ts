@@ -1,7 +1,7 @@
 // Usage: Type the supported language passed through Codex uninstall flows.
 import type { SupportedLang } from '../../constants'
 // Usage: Read and update Codex artifacts while preserving ownership-sensitive content.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 // Usage: Resolve the user's Codex home directory for ownership-scoped cleanup.
 import { homedir } from 'node:os'
 // Usage: Check whether Codex artifacts exist before attempting cleanup.
@@ -23,7 +23,13 @@ import {
 // Usage: Localize Codex uninstall results and warnings.
 import { i18n } from '../../i18n'
 // Usage: Match credentials and generated prompts to ZCF ownership fingerprints.
-import { getZcfSystemPromptContent, hashConfigValue, isZcfSystemPromptContent } from '../config-ownership'
+import {
+  getZcfSystemPromptContent,
+  hashConfigValue,
+  isZcfResourceContent,
+  isZcfSystemPromptContent,
+  stripZcfLanguageDirective,
+} from '../config-ownership'
 // Usage: Read and preserve JSON configuration entries during selective cleanup.
 import { readJsonConfig, writeJsonConfig } from '../json-config'
 // Usage: Parse Codex TOML sections without rewriting user-owned sections.
@@ -94,6 +100,8 @@ const ZCF_LEGACY_PROMPT_FILES = [
 const ZCF_PROVIDER_HEADER = /^#\s*---\s*model provider added by ZCF\s*---\s*$/i
 const ZCF_MCP_HEADER = /^#\s*---\s*MCP servers added by ZCF\s*---\s*$/i
 const ZCF_PROVIDER_MARKER_PREFIX = '# ZCF managed provider:'
+const ZCF_PROVIDER_SNAPSHOT_PREFIX = '# ZCF managed provider snapshot:'
+const ZCF_TOP_LEVEL_MARKER_PREFIX = '# ZCF managed top-level:'
 const ZCF_MCP_MARKER_PREFIX = '# ZCF managed MCP:'
 
 function isZcfProviderMarker(line: string, providerId: string): boolean {
@@ -108,6 +116,54 @@ function getZcfProviderMarkerHash(lines: string[], providerId: string): string |
   )
   const marker = lines.map(line => pattern.exec(line.trim())).find(Boolean)
   return marker?.[1]?.toLowerCase() || null
+}
+
+function getZcfProviderSnapshotHash(lines: string[], providerId: string): string | null {
+  const pattern = new RegExp(
+    `^${escapeRegExp(ZCF_PROVIDER_SNAPSHOT_PREFIX)}\\s*${escapeRegExp(providerId)}\\s+([a-f0-9]{64})\\s*$`,
+    'i',
+  )
+  const marker = lines.map(line => pattern.exec(line.trim())).find(Boolean)
+  return marker?.[1]?.toLowerCase() || null
+}
+
+function isZcfProviderSnapshotOwned(lines: string[], providerId: string): boolean {
+  const snapshotHash = getZcfProviderSnapshotHash(lines, providerId)
+  if (!snapshotHash)
+    return false
+
+  const providerMarkerPattern = new RegExp(
+    `^${escapeRegExp(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegExp(providerId)}(?:\\s+[a-f0-9]{64})?\\s*$`,
+    'i',
+  )
+  const snapshotMarkerPattern = new RegExp(
+    `^${escapeRegExp(ZCF_PROVIDER_SNAPSHOT_PREFIX)}\\s*${escapeRegExp(providerId)}(?:\\s+[a-f0-9]{64})?\\s*$`,
+    'i',
+  )
+  const body = lines
+    .filter(line => !providerMarkerPattern.test(line.trim()) && !snapshotMarkerPattern.test(line.trim()))
+    .join('\n')
+    .trim()
+  return hashConfigValue(body) === snapshotHash
+}
+
+function getTopLevelFieldValue(lines: string[], field: string): string | null {
+  const firstSectionIndex = lines.findIndex(line => /^\s*\[/.test(line))
+  const topLevelLines = firstSectionIndex >= 0 ? lines.slice(0, firstSectionIndex) : lines
+  const pattern = new RegExp(`^#?\\s*${escapeRegExp(field)}\\s*=\\s*["']([^"']+)["']`)
+  const match = topLevelLines.map(line => pattern.exec(line.trim())).find(Boolean)
+  return match?.[1] || null
+}
+
+function isZcfTopLevelFieldOwned(lines: string[], field: string, value: string): boolean {
+  const pattern = new RegExp(
+    `^${escapeRegExp(ZCF_TOP_LEVEL_MARKER_PREFIX)}\\s*${escapeRegExp(field)}\\s+([a-f0-9]{64})\\s*$`,
+    'i',
+  )
+  const firstSectionIndex = lines.findIndex(line => /^\s*\[/.test(line))
+  const topLevelLines = firstSectionIndex >= 0 ? lines.slice(0, firstSectionIndex) : lines
+  const marker = topLevelLines.map(line => pattern.exec(line.trim())).find(Boolean)
+  return marker?.[1]?.toLowerCase() === hashConfigValue(value)
 }
 
 function getZcfMcpMarkerHash(lines: string[], serverId: string): string | null {
@@ -173,19 +229,6 @@ function getSectionBodies(lines: string[]): Map<string, string[]> {
   }
 
   return sections
-}
-
-function getTopLevelModelProviderId(lines: string[]): string | null {
-  const firstSectionIndex = lines.findIndex(line => /^\s*\[/.test(line))
-  const topLevelLines = firstSectionIndex >= 0 ? lines.slice(0, firstSectionIndex) : lines
-
-  for (const line of topLevelLines) {
-    const match = line.trim().match(/^#?\s*model_provider\s*=\s*["']([^"']+)["']/)
-    if (match)
-      return match[1].toLowerCase()
-  }
-
-  return null
 }
 
 function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
@@ -295,20 +338,17 @@ function isZcfLegacyPrompt(fileName: string, content: string): boolean {
 function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
   const lines = content.split('\n')
   const sections = getSectionBodies(lines)
-  const markedProviderIds = new Set(
+  const removableProviderIds = new Set(
     [...sections.entries()]
       .filter(([section, body]) => {
         if (!section.startsWith('model_providers.'))
           return false
         const providerId = section.slice('model_providers.'.length)
         return body.some(line => isZcfProviderMarker(line, providerId))
+          && isZcfProviderSnapshotOwned(body, providerId)
       })
       .map(([section]) => section.slice('model_providers.'.length).toLowerCase()),
   )
-  const knownProviderIds = markedProviderIds
-  const topLevelModelProviderId = getTopLevelModelProviderId(lines)
-  const topLevelProviderIsOwned = topLevelModelProviderId !== null
-    && knownProviderIds.has(topLevelModelProviderId)
   const knownMcpSections = new Set(
     [...sections.entries()]
       .filter(([section, body]) => section.startsWith('mcp_servers.') && isKnownZcfMcpSection(section, body))
@@ -348,7 +388,7 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       const providerId = isProviderSection ? currentSection.slice('model_providers.'.length) : ''
 
       const removeProvider = isProviderSection
-        && knownProviderIds.has(providerId.toLowerCase())
+        && removableProviderIds.has(providerId.toLowerCase())
       const removeMcp = isMcpSection && knownMcpSections.has(currentSection)
 
       if (removeProvider) {
@@ -379,17 +419,19 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       continue
     }
 
-    if (currentSection === null && topLevelProviderIsOwned) {
+    if (currentSection === null) {
       const modelProviderMatch = trimmed.match(/^#?\s*model_provider\s*=\s*["']([^"']+)["']/)
       if (modelProviderMatch) {
         const providerId = modelProviderMatch[1]
-        if (providerId.toLowerCase() === topLevelModelProviderId) {
+        if (isZcfTopLevelFieldOwned(lines, 'model_provider', providerId)) {
           providerIds.push(providerId)
           removedApiConfig = true
           continue
         }
       }
-      if (/^#?\s*model\s*=/.test(trimmed)) {
+      const model = getTopLevelFieldValue(lines, 'model')
+      if (model !== null && /^#?\s*model\s*=/.test(trimmed)
+        && isZcfTopLevelFieldOwned(lines, 'model', model)) {
         removedApiConfig = true
         continue
       }
@@ -554,13 +596,15 @@ export class CodexUninstaller {
         }
         else if (content !== null) {
           const contentBody = promptOwnership?.body ?? content
-          const cleanedContent = contentBody
-            .replace(/\*\*Most Important:\s*Always respond in [^*]+\*\*\s*/gi, '')
-            .trimEnd()
-          const directiveRemoved = cleanedContent !== contentBody.trimEnd()
-          if (promptOwnership !== null || directiveRemoved) {
+          const markedContent = stripZcfLanguageDirective(contentBody)
+          const cleanedContent = markedContent !== null
+            ? markedContent.trimEnd()
+            : promptOwnership !== null && isZcfSystemPromptContent(content)
+              ? contentBody.replace(/\*\*Most Important:\s*Always respond in [^*]+\*\*\s*/gi, '').trimEnd()
+              : null
+          if (cleanedContent !== null) {
             writeFileSync(CODEX_AGENTS_FILE, `${cleanedContent}\n`)
-            if (directiveRemoved)
+            if (cleanedContent !== contentBody.trimEnd())
               result.removedConfigs.push(i18n.t('codex:zcfLanguageDirectiveRemoved'))
           }
         }
@@ -625,7 +669,7 @@ export class CodexUninstaller {
             continue
 
           const content = readTextFile(promptPath)
-          if (!content || !isZcfLegacyPrompt(fileName, content))
+          if (!content || !isZcfLegacyPrompt(fileName, content) || !isZcfResourceContent(content))
             continue
 
           const trashResult = await moveToTrash(promptPath)
@@ -948,6 +992,10 @@ export class CodexUninstaller {
           continue
         const skillContent = readTextFile(skillFile)
         if (!skillContent || !isZcfSkillContent(skillName, skillContent))
+          continue
+
+        const entries = readdirSync(skillPath)
+        if (entries.some(entry => entry !== 'SKILL.md'))
           continue
 
         const trashResult = await moveToTrash(skillPath)

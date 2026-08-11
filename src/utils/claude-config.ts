@@ -284,3 +284,30 @@ export function setPrimaryApiKey(managedEnv?: Record<string, unknown>): void {
     // This is important but shouldn't block the configuration process
   }
 }
+
+/** Record field-level ownership for settings written by an optional feature. */
+export function markZcfSettingsField(field: string, value?: unknown): void {
+  try {
+    const config = readJsonConfig<{
+      zcfManagedSettingsFields?: string[]
+      zcfManagedSettingsHashes?: Record<string, string>
+    }>(CLAUDE_VSC_CONFIG_FILE) || {}
+    const fields = new Set(config.zcfManagedSettingsFields || [])
+    fields.add(field)
+    config.zcfManagedSettingsFields = [...fields]
+    if (value !== undefined) {
+      const serializedValue = JSON.stringify(value)
+      if (serializedValue !== undefined) {
+        config.zcfManagedSettingsHashes = {
+          ...(config.zcfManagedSettingsHashes || {}),
+          [field]: hashConfigValue(serializedValue),
+        }
+      }
+    }
+    writeJsonConfig(CLAUDE_VSC_CONFIG_FILE, config)
+  }
+  catch (error) {
+    ensureI18nInitialized()
+    console.error(i18n.t('mcp:primaryApiKeySetFailed'), error)
+  }
+}

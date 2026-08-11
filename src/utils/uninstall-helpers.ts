@@ -1,5 +1,6 @@
 // Usage: Read uninstall artifacts while preserving missing-file and read-error semantics.
 import { readFileSync } from 'node:fs'
+import { isZcfResourceContent } from './config-ownership'
 
 export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -60,12 +61,14 @@ export function isZcfOutputStyleContent(styleName: string, content: string): boo
     'im',
   )
 
-  return hasFrontmatterValue(content, 'name', styleName)
+  return isZcfResourceContent(content)
+    && hasFrontmatterValue(content, 'name', styleName)
     && /^#[ \t][^\r\n]*(?:Output Style|输出样式)[ \t]*$/im.test(content)
     && outputStyleSectionPattern.test(content)
 }
 
 export function isZcfSkillContent(skillName: string, content: string): boolean {
-  return hasFrontmatterValue(content, 'name', skillName)
+  return isZcfResourceContent(content)
+    && hasFrontmatterValue(content, 'name', skillName)
     && /^disable-model-invocation:[ \t]*true[ \t]*$/im.test(content)
 }

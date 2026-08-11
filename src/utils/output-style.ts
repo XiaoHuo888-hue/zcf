@@ -6,7 +6,8 @@ import inquirer from 'inquirer'
 import { dirname, join } from 'pathe'
 import { CLAUDE_DIR, SETTINGS_FILE } from '../constants'
 import { ensureI18nInitialized, i18n } from '../i18n'
-import { copyFile, ensureDir, exists, removeFile } from './fs-operations'
+import { isZcfResourceContent, markZcfResourceContent } from './config-ownership'
+import { copyFile, ensureDir, exists, readFile, removeFile, writeFile } from './fs-operations'
 import { readJsonConfig, writeJsonConfig } from './json-config'
 import { addNumbersToChoices } from './prompt-helpers'
 import { promptBoolean } from './toggle-prompt'
@@ -93,6 +94,9 @@ export async function copyOutputStyles(selectedStyles: string[], lang: Supported
 
     if (exists(sourcePath)) {
       copyFile(sourcePath, destPath)
+      const content = typeof readFile === 'function' ? readFile(destPath) : null
+      if (content !== null && !isZcfResourceContent(content) && typeof writeFile === 'function')
+        writeFile(destPath, markZcfResourceContent(content))
     }
   }
 }

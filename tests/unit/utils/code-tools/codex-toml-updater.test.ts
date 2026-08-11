@@ -9,7 +9,7 @@ vi.mock('../../../../src/utils/fs-operations', () => ({
 
 const { exists, readFile, writeFile } = await import('../../../../src/utils/fs-operations')
 const { hashConfigValue } = await import('../../../../src/utils/config-ownership')
-const { upsertCodexMcpService, upsertCodexProvider } = await import('../../../../src/utils/code-tools/codex-toml-updater')
+const { updateCodexApiFields, upsertCodexMcpService, upsertCodexProvider } = await import('../../../../src/utils/code-tools/codex-toml-updater')
 
 const mockExists = vi.mocked(exists)
 const mockReadFile = vi.mocked(readFile)
@@ -37,6 +37,17 @@ describe('upsertCodexProvider', () => {
     const writtenContent = mockWriteFile.mock.calls.at(-1)?.[1] as string
     expect(writtenContent).toContain('[model_providers.custom-provider]')
     expect(writtenContent).toContain('# ZCF managed provider: custom-provider')
+    expect(writtenContent).toMatch(/# ZCF managed provider snapshot: custom-provider [a-f0-9]{64}/)
+  })
+
+  it('fingerprints top-level model fields written by ZCF', () => {
+    mockReadFile.mockReturnValue('')
+
+    updateCodexApiFields({ model: 'gpt-5.2', modelProvider: 'zcf-provider' })
+
+    const writtenContent = mockWriteFile.mock.calls.at(-1)?.[1] as string
+    expect(writtenContent).toContain(`# ZCF managed top-level: model ${hashConfigValue('gpt-5.2')}`)
+    expect(writtenContent).toContain(`# ZCF managed top-level: model_provider ${hashConfigValue('zcf-provider')}`)
   })
 
   it('does not claim an existing unmarked provider', () => {

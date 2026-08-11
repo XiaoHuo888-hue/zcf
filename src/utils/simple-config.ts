@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'pathe'
 import { exec } from 'tinyexec'
 import { CLAUDE_DIR, SETTINGS_FILE } from '../constants.js'
+import { markZcfSettingsField } from './claude-config.js'
 import { ensureDir } from './fs-operations.js'
 import { mergeAndCleanPermissions } from './permission-cleaner.js'
 import { getPlatform } from './platform.js'
@@ -71,6 +72,7 @@ export async function importRecommendedPermissions(): Promise<void> {
   }
 
   saveSettings(currentSettings)
+  markZcfSettingsField('permissions')
 }
 
 // Open settings.json in system editor

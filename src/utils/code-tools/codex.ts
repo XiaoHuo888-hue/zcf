@@ -13,7 +13,14 @@ import { x } from 'tinyexec'
 import { AI_OUTPUT_LANGUAGES, CODEX_AGENTS_FILE, CODEX_AUTH_FILE, CODEX_CONFIG_FILE, CODEX_DIR, CODEX_PROMPTS_DIR, SUPPORTED_LANGS, ZCF_CONFIG_FILE } from '../../constants'
 import { ensureI18nInitialized, format, i18n } from '../../i18n'
 // Usage: Track ownership of generated Codex prompts and provider credentials.
-import { getZcfSystemPromptContent, hashConfigValue, markZcfSystemPrompt } from '../config-ownership'
+import {
+  getZcfSystemPromptContent,
+  hashConfigValue,
+  isZcfSystemPromptContent,
+  markZcfLanguageDirective,
+  markZcfSystemPrompt,
+  stripZcfLanguageDirective,
+} from '../config-ownership'
 import { copyDir, copyFile, ensureDir, exists, readFile, writeFile } from '../fs-operations'
 import { readJsonConfig, writeJsonConfig } from '../json-config'
 import { normalizeTomlPath, wrapCommandWithSudo } from '../platform'
@@ -1788,6 +1795,7 @@ function ensureCodexAgentsLanguageDirective(aiOutputLang: AiOutputLanguage | str
 
   const content = readFile(CODEX_AGENTS_FILE)
   const managedPrompt = getZcfSystemPromptContent(content)
+  const ownsWholePrompt = managedPrompt !== null && isZcfSystemPromptContent(content)
   const targetLabel = resolveCodexLanguageLabel(aiOutputLang)
   const directiveRegex = /\*\*Most Important:\s*Always respond in ([^*]+)\*\*/i
   const contentBody = managedPrompt?.body ?? content
@@ -1795,19 +1803,26 @@ function ensureCodexAgentsLanguageDirective(aiOutputLang: AiOutputLanguage | str
 
   if (existingMatch && normalizeLanguageLabel(existingMatch[1]) === normalizeLanguageLabel(targetLabel))
     return
+  const hasManagedLanguageDirective = stripZcfLanguageDirective(contentBody) !== null
+  if (existingMatch && !managedPrompt && !hasManagedLanguageDirective)
+    return
 
-  let updatedContent = contentBody.replace(/\*\*Most Important:\s*Always respond in [^*]+\*\*\s*/gi, '').trimEnd()
+  const markedContent = stripZcfLanguageDirective(contentBody)
+  let updatedContent = (markedContent
+    ?? (ownsWholePrompt
+      ? contentBody.replace(/\*\*Most Important:\s*Always respond in [^*]+\*\*\s*/gi, '')
+      : contentBody)).trimEnd()
 
   if (updatedContent.length > 0 && !updatedContent.endsWith('\n'))
     updatedContent += '\n'
 
-  updatedContent += `\n**Most Important:Always respond in ${targetLabel}**\n`
+  updatedContent += `\n${markZcfLanguageDirective(`**Most Important:Always respond in ${targetLabel}**`)}`
 
   const backupPath = backupCodexAgents()
   if (backupPath)
     console.log(ansis.gray(getBackupMessage(backupPath)))
 
-  writeFile(CODEX_AGENTS_FILE, managedPrompt ? markZcfSystemPrompt(updatedContent) : updatedContent)
+  writeFile(CODEX_AGENTS_FILE, ownsWholePrompt ? markZcfSystemPrompt(updatedContent) : updatedContent)
   console.log(ansis.gray(`  ${i18n.t('configuration:addedLanguageDirective')}: ${targetLabel}`))
 }
 
