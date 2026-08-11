@@ -1,4 +1,5 @@
 import type { SupportedLang } from '../constants'
+// Usage: Read and update uninstall settings and memory files while preserving user data.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { pathExists } from 'fs-extra'
@@ -6,7 +7,9 @@ import { join } from 'pathe'
 import { exec } from 'tinyexec'
 // Usage: Match Claude MCP sections against the canonical ZCF service templates.
 import { MCP_SERVICE_CONFIGS } from '../config/mcp-services'
+// Usage: Identify the legacy ZCF workflow skills eligible for selective cleanup.
 import { getAllWorkflowSkillNames } from '../config/workflows'
+// Usage: Resolve the configuration and legacy resource paths used by uninstall flows.
 import { LEGACY_ZCF_CONFIG_FILES, SETTINGS_FILE, ZCF_CONFIG_FILE } from '../constants'
 import { i18n } from '../i18n'
 // Usage: Match sensitive values to ZCF ownership fingerprints during cleanup.
