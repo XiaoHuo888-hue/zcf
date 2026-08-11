@@ -191,6 +191,7 @@ function handleUninstallCancellation(): void {
   console.log(ansis.yellow(i18n.t('codex:uninstallCancelled')))
 }
 
+/** Options for interactive or non-interactive Codex uninstall. */
 export interface CodexUninstallOptions {
   lang?: SupportedLang
   mode?: 'complete' | 'custom' | 'zcf' | 'zcf-only' | 'interactive'
@@ -1999,8 +2000,10 @@ export async function runCodexUninstall(options: CodexUninstallOptions = {}): Pr
       await executeCustom(items || [])
     }
   }
-  catch (error: any) {
-    console.error(ansis.red(`Error during uninstall: ${error.message}`))
+  catch (error: unknown) {
+    console.error(ansis.red(i18n.t('codex:uninstallError', {
+      error: error instanceof Error ? error.message : String(error),
+    })))
     throw error
   }
 }

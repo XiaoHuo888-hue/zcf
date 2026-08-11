@@ -71,6 +71,7 @@
   "resourceTrashFailed": "Failed to move {{resource}} to trash: {{error}}",
   "systemPromptRemovalFailed": "Failed to remove system prompt: {{error}}",
   "workflowRemovalFailed": "Failed to remove workflow prompts: {{error}}",
+  "uninstallError": "Error during Codex uninstall: {{error}}",
   "setupComplete": "✔ Codex setup complete",
   "systemPromptPrompt": "Please select system prompt style",
   "workflowSelectionPrompt": "Select workflow types to install (multi-select)",

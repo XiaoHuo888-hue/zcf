@@ -4,10 +4,25 @@ import { homedir } from 'node:os'
 import { pathExists } from 'fs-extra'
 import { join } from 'pathe'
 import { MCP_SERVICE_CONFIGS } from '../../config/mcp-services'
-import { CODEX_AGENTS_FILE, CODEX_AUTH_FILE, CODEX_CONFIG_FILE, CODEX_DIR, CODEX_PROMPTS_DIR, LEGACY_ZCF_CONFIG_FILES, ZCF_CONFIG_FILE } from '../../constants'
+import {
+  CODEX_AGENTS_FILE,
+  CODEX_AUTH_FILE,
+  CODEX_CONFIG_FILE,
+  CODEX_DIR,
+  CODEX_PROMPTS_DIR,
+  LEGACY_ZCF_CONFIG_FILES,
+  ZCF_CONFIG_FILE,
+} from '../../constants'
 import { i18n } from '../../i18n'
 import { readJsonConfig, writeJsonConfig } from '../json-config'
 import { moveToTrash } from '../trash'
+import {
+  escapeRegExp,
+  getErrorMessage,
+  isZcfOutputStyleContent,
+  isZcfSkillContent,
+  readTextFile,
+} from '../uninstall-helpers'
 
 export type CodexUninstallItem
   = 'config'
@@ -78,12 +93,9 @@ const ZCF_PROVIDER_HEADER = /^#\s*---\s*model provider added by ZCF\s*---\s*$/i
 const ZCF_MCP_HEADER = /^#\s*---\s*MCP servers added by ZCF\s*---\s*$/i
 const ZCF_PROVIDER_MARKER_PREFIX = '# ZCF managed provider:'
 
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
 function isZcfProviderMarker(line: string, providerId: string): boolean {
-  return new RegExp(`^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}\\s*$`, 'i').test(line.trim())
+  const pattern = `^${escapeRegExp(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegExp(providerId)}\\s*$`
+  return new RegExp(pattern, 'i').test(line.trim())
 }
 
 function createEmptyCodexUninstallResult(): CodexUninstallResult {
@@ -163,42 +175,6 @@ function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
   return expectedArgs.every(arg => content.includes(arg.toLowerCase()))
 }
 
-function isZcfOutputStyleContent(styleName: string, content: string): boolean {
-  if (!content.startsWith('---\n'))
-    return false
-  const frontmatterEnd = content.indexOf('\n---', 4)
-  if (frontmatterEnd < 0)
-    return false
-  const frontmatter = content.slice(4, frontmatterEnd)
-
-  const namePattern = new RegExp(`^[ \t]*name:[ \t]*['"]?${styleName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"]?[ \t]*$`, 'im')
-  return namePattern.test(frontmatter)
-    && /^#[ \t][^\r\n]*(?:Output Style|输出样式)[ \t]*$/im.test(content)
-    && /^##[ \t]+(?:Style Overview|样式概述|Identity Definition|身份定义|Core Behavioral Standards|核心行为规范|Core Behavior Protocols|核心行为协议)[ \t]*$/im.test(content)
-}
-
-function isZcfSkillContent(skillName: string, content: string): boolean {
-  if (!content.startsWith('---\n'))
-    return false
-  const frontmatterEnd = content.indexOf('\n---', 4)
-  if (frontmatterEnd < 0)
-    return false
-  const frontmatter = content.slice(4, frontmatterEnd)
-
-  const namePattern = new RegExp(`^[ \t]*name:[ \t]*['"]?${skillName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"]?[ \t]*$`, 'im')
-  return namePattern.test(frontmatter)
-    && /^disable-model-invocation:[ \t]*true[ \t]*$/im.test(frontmatter)
-}
-
-function readTextFile(filePath: string): string | null {
-  try {
-    return readFileSync(filePath, 'utf8')
-  }
-  catch {
-    return null
-  }
-}
-
 function isZcfLanguageDirective(content: string): boolean {
   return /^\*\*Most Important:\s*Always respond in [^*]+\*\*$/i.test(content.trim())
     || /^Always respond in [^\r\n]+$/i.test(content.trim())
@@ -222,7 +198,6 @@ function isZcfLegacyPrompt(fileName: string, content: string): boolean {
 function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
   const lines = content.split('\n')
   const hasProviderMarker = lines.some(line => ZCF_PROVIDER_HEADER.test(line.trim()))
-  const hasMcpMarker = lines.some(line => ZCF_MCP_HEADER.test(line.trim()))
   const sections = getSectionBodies(lines)
   const knownProviderIds = new Set(
     [...sections.keys()]
@@ -250,7 +225,8 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
   const hasModelProviderField = lines.some((line) => {
     const trimmed = line.trim()
     const candidate = trimmed.startsWith('#') ? trimmed.slice(1).trimStart() : trimmed
-    return candidate.startsWith('model_provider') && candidate.slice('model_provider'.length).trimStart().startsWith('=')
+    return candidate.startsWith('model_provider')
+      && candidate.slice('model_provider'.length).trimStart().startsWith('=')
   })
   const providerIds: string[] = []
   const authKeys: string[] = []
@@ -290,15 +266,13 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       const isProviderSection = currentSection.startsWith('model_providers.')
       const isMcpSection = currentSection.startsWith('mcp_servers.')
       const providerId = isProviderSection ? currentSection.slice('model_providers.'.length) : ''
-      const mcpServerId = isMcpSection ? currentSection.slice('mcp_servers.'.length).toLowerCase() : ''
 
       if ((activeMarker === 'api' && !isProviderSection) || (activeMarker === 'mcp' && !isMcpSection))
         activeMarker = null
 
       const removeProvider = (activeMarker === 'api' && isProviderSection)
         || (!hasProviderMarker && isProviderSection && knownProviderIds.has(providerId.toLowerCase()))
-      const removeMcp = (activeMarker === 'mcp' && isMcpSection && ZCF_MCP_SERVER_IDS.has(mcpServerId))
-        || (!hasMcpMarker && isMcpSection && knownMcpSections.has(currentSection))
+      const removeMcp = isMcpSection && knownMcpSections.has(currentSection)
 
       if (removeProvider) {
         skippedSection = 'api'
@@ -395,8 +369,8 @@ export class CodexUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(`Failed to remove config: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Failed to remove config: ${getErrorMessage(error)}`)
     }
 
     return result
@@ -428,8 +402,8 @@ export class CodexUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(`Failed to remove auth: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Failed to remove auth: ${getErrorMessage(error)}`)
     }
 
     return result
@@ -460,8 +434,8 @@ export class CodexUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('codex:systemPromptRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('codex:systemPromptRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -510,8 +484,8 @@ export class CodexUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('codex:zcfSystemPromptRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('codex:zcfSystemPromptRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -542,8 +516,8 @@ export class CodexUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('codex:workflowRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('codex:workflowRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -584,8 +558,8 @@ export class CodexUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('codex:zcfWorkflowRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('codex:zcfWorkflowRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -616,13 +590,16 @@ export class CodexUninstaller {
         result.errors.push(i18n.t('uninstall:uninstallFailed', { codeType: i18n.t('common:codex'), message: '' }))
       }
     }
-    catch (error: any) {
-      if (error.message.includes('not found') || error.message.includes('not installed')) {
+    catch (error: unknown) {
+      if (getErrorMessage(error).includes('not found') || getErrorMessage(error).includes('not installed')) {
         result.warnings.push(i18n.t('codex:packageNotFound'))
         result.success = true
       }
       else {
-        result.errors.push(i18n.t('uninstall:uninstallFailed', { codeType: i18n.t('common:codex'), message: `: ${error.message}` }))
+        result.errors.push(i18n.t('uninstall:uninstallFailed', {
+          codeType: i18n.t('common:codex'),
+          message: `: ${getErrorMessage(error)}`,
+        }))
       }
     }
 
@@ -691,8 +668,8 @@ export class CodexUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(`Failed to remove API config: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Failed to remove API config: ${getErrorMessage(error)}`)
     }
 
     return result
@@ -724,8 +701,8 @@ export class CodexUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(`Failed to remove backups: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Failed to remove backups: ${getErrorMessage(error)}`)
     }
 
     return result
@@ -787,8 +764,8 @@ export class CodexUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(`Failed to remove MCP config: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Failed to remove MCP config: ${getErrorMessage(error)}`)
     }
 
     return result
@@ -852,8 +829,8 @@ export class CodexUninstaller {
 
       result.success = true
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('codex:zcfConfigRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('codex:zcfConfigRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -880,15 +857,20 @@ export class CodexUninstaller {
           continue
 
         const trashResult = await moveToTrash(skillPath)
-        if (!trashResult[0]?.success)
-          result.warnings.push(i18n.t('codex:zcfResourceTrashFailed', { resource: `~/.agents/skills/${skillName}/`, error: trashResult[0]?.error || i18n.t('codex:zcfUnknownTrashError') }))
-        else
+        if (!trashResult[0]?.success) {
+          result.warnings.push(i18n.t('codex:zcfResourceTrashFailed', {
+            resource: `~/.agents/skills/${skillName}/`,
+            error: trashResult[0]?.error || i18n.t('codex:zcfUnknownTrashError'),
+          }))
+        }
+        else {
           result.removed.push(`~/.agents/skills/${skillName}/`)
+        }
       }
       result.success = true
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('codex:zcfSkillsRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('codex:zcfSkillsRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -907,15 +889,20 @@ export class CodexUninstaller {
           continue
 
         const trashResult = await moveToTrash(configPath)
-        if (!trashResult[0]?.success)
-          result.warnings.push(i18n.t('codex:zcfResourceTrashFailed', { resource: configPath.replace(homedir(), '~'), error: trashResult[0]?.error || i18n.t('codex:zcfUnknownTrashError') }))
-        else
+        if (!trashResult[0]?.success) {
+          result.warnings.push(i18n.t('codex:zcfResourceTrashFailed', {
+            resource: configPath.replace(homedir(), '~'),
+            error: trashResult[0]?.error || i18n.t('codex:zcfUnknownTrashError'),
+          }))
+        }
+        else {
           result.removed.push(configPath.replace(homedir(), '~'))
+        }
       }
       result.success = true
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('codex:zcfGlobalConfigRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('codex:zcfGlobalConfigRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -976,8 +963,8 @@ export class CodexUninstaller {
       // Overall success is true only if both operations succeeded
       result.success = result.success && cliUninstallResult.success
     }
-    catch (error: any) {
-      result.errors.push(`Complete uninstall failed: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Complete uninstall failed: ${getErrorMessage(error)}`)
       result.success = false
     }
 
@@ -998,12 +985,12 @@ export class CodexUninstaller {
         const result = await this.executeUninstallItem(item)
         results.push(result)
       }
-      catch (error: any) {
+      catch (error: unknown) {
         results.push({
           success: false,
           removed: [],
           removedConfigs: [],
-          errors: [`Failed to execute ${item}: ${error.message}`],
+          errors: [`Failed to execute ${item}: ${getErrorMessage(error)}`],
           warnings: [],
         })
       }

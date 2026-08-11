@@ -112,10 +112,9 @@ ZCF style content.
         customSetting: true,
       })
       expect(result.removedConfigs).toEqual(expect.arrayContaining([
-        'settings.json env.ANTHROPIC_API_KEY',
-        'settings.json env.ANTHROPIC_BASE_URL',
-        'ZCF outputStyle from settings.json',
-        'ZCF permissions from settings.json',
+        'uninstall:zcfSettingsEnvRemoved',
+        'uninstall:zcfOutputStyleRemoved',
+        'uninstall:zcfPermissionsRemoved',
       ]))
     })
 
@@ -143,7 +142,7 @@ ZCF style content.
         customApiKeyResponses: { approved: ['keep-me'], rejected: [] },
       })
       expect(result.removedConfigs).toEqual(expect.arrayContaining([
-        'ZCF MCP server context7 from .claude.json',
+        'uninstall:zcfMcpServerRemoved',
       ]))
     })
 
@@ -194,6 +193,7 @@ temp_env_key = "ZCF_PROVIDER_API_KEY"
 # --- MCP servers added by ZCF ---
 [mcp_servers.context7]
 command = "npx"
+args = ["-y", "@upstash/context7-mcp@latest"]
 
 # --- User custom configuration ---
 [custom]
@@ -238,6 +238,7 @@ command = "custom"
       const configContent = `# --- MCP servers added by ZCF ---
 [mcp_servers.context7]
 command = "npx"
+args = ["-y", "@upstash/context7-mcp@latest"]
 
 [mcp_servers.personal]
 command = "my-mcp"
@@ -272,6 +273,24 @@ args = ["--from", "git+https://github.com/oraios/serena", "serena", "start-mcp-s
       expect(mockWriteFileSync).toHaveBeenCalledWith(
         '/home/user/.codex/config.toml',
         expect.not.stringContaining('[mcp_servers.serena]'),
+      )
+    })
+
+    it('preserves a same-name custom MCP service after the ZCF marker', async () => {
+      const configContent = `# --- MCP servers added by ZCF ---
+[mcp_servers.serena]
+command = "custom-serena"
+args = ["custom"]
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml'))
+      mockReadFileSync.mockReturnValue(configContent)
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.stringContaining('[mcp_servers.serena]\ncommand = "custom-serena"'),
       )
     })
 

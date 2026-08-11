@@ -10,6 +10,14 @@ import { LEGACY_ZCF_CONFIG_FILES, SETTINGS_FILE, ZCF_CONFIG_FILE } from '../cons
 import { i18n } from '../i18n'
 import { readJsonConfig, writeJsonConfig } from './json-config'
 import { moveToTrash } from './trash'
+import {
+  asRecord,
+  getErrorMessage,
+  hasFrontmatterValue,
+  isZcfOutputStyleContent,
+  isZcfSkillContent,
+  readTextFile,
+} from './uninstall-helpers'
 
 export type UninstallItem
   = | 'output-styles'
@@ -123,49 +131,14 @@ const ZCF_LEGACY_AGENT_FILES = [
   'ui-ux-designer.md',
 ] as const
 
-function readTextFile(filePath: string): string | null {
-  try {
-    return readFileSync(filePath, 'utf8')
-  }
-  catch {
-    return null
-  }
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-function hasFrontmatterValue(content: string, key: string, value: string): boolean {
-  if (!content.startsWith('---\n'))
-    return false
-  const frontmatterEnd = content.indexOf('\n---', 4)
-  if (frontmatterEnd < 0)
-    return false
-  const frontmatter = content.slice(4, frontmatterEnd)
-
-  return new RegExp(`^[ \t]*${escapeRegExp(key)}:[ \t]*['"]?${escapeRegExp(value)}['"]?[ \t]*$`, 'im').test(frontmatter)
-}
-
-function isZcfOutputStyleContent(styleName: string, content: string): boolean {
-  if (!hasFrontmatterValue(content, 'name', styleName))
-    return false
-
-  return /^#[ \t][^\r\n]*(?:Output Style|输出样式)[ \t]*$/im.test(content)
-    && /^##[ \t]+(?:Style Overview|样式概述|Identity Definition|身份定义|Core Behavioral Standards|核心行为规范|Core Behavior Protocols|核心行为协议)[ \t]*$/im.test(content)
-}
-
-function isZcfSkillContent(skillName: string, content: string): boolean {
-  return hasFrontmatterValue(content, 'name', skillName)
-    && /^disable-model-invocation:[ \t]*true[ \t]*$/im.test(content)
-}
-
 function isZcfMcpServerConfig(serverId: string, server: unknown): boolean {
   const service = MCP_SERVICE_CONFIGS.find(config => config.id.toLowerCase() === serverId.toLowerCase())
   if (!service || !server || typeof server !== 'object')
     return false
 
-  const candidate = server as Record<string, any>
+  const candidate = asRecord(server)
+  if (!candidate)
+    return false
   const expected = service.config
 
   if (expected.url)
@@ -185,7 +158,7 @@ function isZcfMcpServerConfig(serverId: string, server: unknown): boolean {
     return false
 
   const expectedEnv = expected.env || {}
-  const candidateEnv = candidate.env && typeof candidate.env === 'object' ? candidate.env : {}
+  const candidateEnv = asRecord(candidate.env) || {}
   return Object.entries(expectedEnv).every(([key, value]) => {
     if (serverId.toLowerCase() === 'exa' && key === 'EXA_API_KEY')
       return Object.prototype.hasOwnProperty.call(candidateEnv, key)
@@ -321,8 +294,8 @@ export class ZcfUninstaller {
 
       result.success = true
     }
-    catch (error: any) {
-      result.errors.push(`Failed to remove output styles: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Failed to remove output styles: ${getErrorMessage(error)}`)
     }
 
     return result
@@ -374,8 +347,8 @@ export class ZcfUninstaller {
 
       result.success = true
     }
-    catch (error: any) {
-      result.errors.push(`Failed to remove custom skills: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Failed to remove custom skills: ${getErrorMessage(error)}`)
     }
 
     return result
@@ -409,8 +382,8 @@ export class ZcfUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(`Failed to remove custom agents: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Failed to remove custom agents: ${getErrorMessage(error)}`)
     }
 
     return result
@@ -444,8 +417,8 @@ export class ZcfUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(`Failed to remove CLAUDE.md: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Failed to remove CLAUDE.md: ${getErrorMessage(error)}`)
     }
 
     return result
@@ -494,8 +467,8 @@ export class ZcfUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(`Failed to remove permissions and envs: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Failed to remove permissions and envs: ${getErrorMessage(error)}`)
     }
 
     return result
@@ -531,8 +504,8 @@ export class ZcfUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(`Failed to remove MCP servers: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Failed to remove MCP servers: ${getErrorMessage(error)}`)
     }
 
     return result
@@ -568,18 +541,18 @@ export class ZcfUninstaller {
         result.removed.push('@musistudio/claude-code-router package')
         result.success = true
       }
-      catch (npmError: any) {
-        if (npmError.message.includes('not found') || npmError.message.includes('not installed')) {
+      catch (npmError: unknown) {
+        if (getErrorMessage(npmError).includes('not found') || getErrorMessage(npmError).includes('not installed')) {
           result.warnings.push(i18n.t('uninstall:ccrPackageNotFound'))
           result.success = true
         }
         else {
-          result.errors.push(`Failed to uninstall CCR package: ${npmError.message}`)
+          result.errors.push(`Failed to uninstall CCR package: ${getErrorMessage(npmError)}`)
         }
       }
     }
-    catch (error: any) {
-      result.errors.push(`Failed to uninstall CCR: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Failed to uninstall CCR: ${getErrorMessage(error)}`)
     }
 
     return result
@@ -602,13 +575,13 @@ export class ZcfUninstaller {
       result.removed.push('@cometix/ccline package')
       result.success = true
     }
-    catch (error: any) {
-      if (error.message.includes('not found') || error.message.includes('not installed')) {
+    catch (error: unknown) {
+      if (getErrorMessage(error).includes('not found') || getErrorMessage(error).includes('not installed')) {
         result.warnings.push(i18n.t('uninstall:cclinePackageNotFound'))
         result.success = true
       }
       else {
-        result.errors.push(`Failed to uninstall CCometixLine: ${error.message}`)
+        result.errors.push(`Failed to uninstall CCometixLine: ${getErrorMessage(error)}`)
       }
     }
 
@@ -649,21 +622,30 @@ export class ZcfUninstaller {
           result.success = true
         }
         else {
-          result.errors.push(i18n.t('uninstall:uninstallFailed', { codeType: i18n.t('common:claudeCode'), message: '' }))
+          result.errors.push(i18n.t('uninstall:uninstallFailed', {
+            codeType: i18n.t('common:claudeCode'),
+            message: '',
+          }))
         }
       }
-      catch (npmError: any) {
-        if (npmError.message.includes('not found') || npmError.message.includes('not installed')) {
+      catch (npmError: unknown) {
+        if (getErrorMessage(npmError).includes('not found') || getErrorMessage(npmError).includes('not installed')) {
           result.warnings.push(i18n.t('uninstall:claudeCodePackageNotFound'))
           result.success = true
         }
         else {
-          result.errors.push(i18n.t('uninstall:uninstallFailed', { codeType: i18n.t('common:claudeCode'), message: `: ${npmError.message}` }))
+          result.errors.push(i18n.t('uninstall:uninstallFailed', {
+            codeType: i18n.t('common:claudeCode'),
+            message: `: ${getErrorMessage(npmError)}`,
+          }))
         }
       }
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('uninstall:uninstallFailed', { codeType: i18n.t('common:claudeCode'), message: `: ${error.message}` }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('uninstall:uninstallFailed', {
+        codeType: i18n.t('common:claudeCode'),
+        message: `: ${getErrorMessage(error)}`,
+      }))
     }
 
     return result
@@ -697,8 +679,8 @@ export class ZcfUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(`Failed to remove backups: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Failed to remove backups: ${getErrorMessage(error)}`)
     }
 
     return result
@@ -723,7 +705,10 @@ export class ZcfUninstaller {
       if (await pathExists(zcfConfigPath)) {
         const trashResult = await moveToTrash(zcfConfigPath)
         if (!trashResult[0]?.success) {
-          result.warnings.push(getZcfTrashWarning(relativeName, trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError')))
+          result.warnings.push(getZcfTrashWarning(
+            relativeName,
+            trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError'),
+          ))
         }
         else {
           result.removed.push(relativeName)
@@ -735,8 +720,8 @@ export class ZcfUninstaller {
         result.success = true
       }
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('uninstall:zcfConfigRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('uninstall:zcfConfigRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -757,82 +742,88 @@ export class ZcfUninstaller {
         return result
       }
 
-      const settings = readJsonConfig<Record<string, any>>(settingsPath) || {}
+      const settings = readJsonConfig<Record<string, unknown>>(settingsPath) || {}
       let modified = false
       const claudeVscConfigPath = join(homedir(), '.claude', 'config.json')
       const hasZcfApiMarker = await pathExists(claudeVscConfigPath)
-        && readJsonConfig<Record<string, any>>(claudeVscConfigPath)?.primaryApiKey === 'zcf'
-      const hasCompleteTemplateEnv = settings.env && typeof settings.env === 'object'
-        && Object.entries(ZCF_TEMPLATE_ENV_VALUES).every(([key, value]) => settings.env[key] === value)
+        && asRecord(readJsonConfig<Record<string, unknown>>(claudeVscConfigPath))?.primaryApiKey === 'zcf'
+      const env = asRecord(settings.env)
+      const hasCompleteTemplateEnv = env !== null
+        && Object.entries(ZCF_TEMPLATE_ENV_VALUES).every(([key, value]) => env[key] === value)
 
-      if (settings.env && typeof settings.env === 'object') {
-        for (const key of Object.keys(settings.env)) {
+      if (env) {
+        for (const key of Object.keys(env)) {
           const isTemplateValue = (hasZcfApiMarker || hasCompleteTemplateEnv)
             && Object.prototype.hasOwnProperty.call(ZCF_TEMPLATE_ENV_VALUES, key)
-            && settings.env[key] === ZCF_TEMPLATE_ENV_VALUES[key]
+            && env[key] === ZCF_TEMPLATE_ENV_VALUES[key]
           const isMarkedApiValue = hasZcfApiMarker && ZCF_API_ENV_KEYS.has(key)
           if (isTemplateValue || isMarkedApiValue) {
-            delete settings.env[key]
-            result.removedConfigs.push(`settings.json env.${key}`)
+            delete env[key]
+            result.removedConfigs.push(i18n.t('uninstall:zcfSettingsEnvRemoved', { key }))
             modified = true
           }
         }
-        if (Object.keys(settings.env).length === 0) {
+        if (Object.keys(env).length === 0) {
           delete settings.env
           modified = true
         }
       }
 
-      if (typeof settings.outputStyle === 'string'
-        && (ZCF_OUTPUT_STYLE_NAMES as readonly string[]).includes(settings.outputStyle)) {
-        const stylePath = join(homedir(), '.claude', 'output-styles', `${settings.outputStyle}.md`)
+      const outputStyle = typeof settings.outputStyle === 'string' ? settings.outputStyle : null
+      if (outputStyle && (ZCF_OUTPUT_STYLE_NAMES as readonly string[]).includes(outputStyle)) {
+        const stylePath = join(homedir(), '.claude', 'output-styles', `${outputStyle}.md`)
         const styleContent = await pathExists(stylePath) ? readTextFile(stylePath) : null
-        if (styleContent && isZcfOutputStyleContent(settings.outputStyle, styleContent)) {
+        if (styleContent && isZcfOutputStyleContent(outputStyle, styleContent)) {
           delete settings.outputStyle
-          result.removedConfigs.push('ZCF outputStyle from settings.json')
+          result.removedConfigs.push(i18n.t('uninstall:zcfOutputStyleRemoved'))
           modified = true
         }
       }
 
-      if (settings.statusLine?.command === '~/.claude/ccline/ccline') {
+      const statusLine = asRecord(settings.statusLine)
+      if (statusLine?.command === '~/.claude/ccline/ccline') {
         delete settings.statusLine
-        result.removedConfigs.push('CCometixLine statusLine from settings.json')
+        result.removedConfigs.push(i18n.t('uninstall:zcfStatusLineRemoved'))
         modified = true
       }
 
-      if (settings.permissions?.allow && Array.isArray(settings.permissions.allow)) {
-        const zcfPermissions = new Set<string>(ZCF_PERMISSION_ALLOW)
-        const hasCompleteTemplatePermissions = ZCF_PERMISSION_ALLOW.every(permission => settings.permissions.allow.includes(permission))
-        if (hasZcfApiMarker || hasCompleteTemplatePermissions) {
-          const filteredAllow = settings.permissions.allow.filter((permission: unknown) => {
-            return typeof permission !== 'string' || !zcfPermissions.has(permission)
-          })
-          if (filteredAllow.length !== settings.permissions.allow.length) {
-            if (filteredAllow.length > 0)
-              settings.permissions.allow = filteredAllow
-            else
-              delete settings.permissions.allow
-            result.removedConfigs.push('ZCF permissions from settings.json')
+      const permissions = asRecord(settings.permissions)
+      if (permissions) {
+        const allow = Array.isArray(permissions.allow) ? permissions.allow as unknown[] : null
+        if (allow) {
+          const zcfPermissions = new Set<string>(ZCF_PERMISSION_ALLOW)
+          const hasCompleteTemplatePermissions = ZCF_PERMISSION_ALLOW.every(permission => allow.includes(permission))
+          if (hasZcfApiMarker || hasCompleteTemplatePermissions) {
+            const filteredAllow = allow.filter((permission: unknown) => {
+              return typeof permission !== 'string' || !zcfPermissions.has(permission)
+            })
+            if (filteredAllow.length !== allow.length) {
+              if (filteredAllow.length > 0)
+                permissions.allow = filteredAllow
+              else
+                delete permissions.allow
+              result.removedConfigs.push(i18n.t('uninstall:zcfPermissionsRemoved'))
+              modified = true
+            }
+          }
+          if ((hasZcfApiMarker || hasCompleteTemplatePermissions)
+            && Object.keys(permissions).length === 0) {
+            delete settings.permissions
             modified = true
           }
-        }
-        if ((hasZcfApiMarker || hasCompleteTemplatePermissions)
-          && settings.permissions
-          && Object.keys(settings.permissions).length === 0) {
-          delete settings.permissions
-          modified = true
         }
       }
 
       if (hasZcfApiMarker && settings.includeCoAuthoredBy === false) {
         delete settings.includeCoAuthoredBy
-        result.removedConfigs.push('includeCoAuthoredBy from settings.json')
+        result.removedConfigs.push(i18n.t('uninstall:zcfIncludeCoAuthoredByRemoved'))
         modified = true
       }
 
-      if (hasZcfApiMarker && settings.hooks && typeof settings.hooks === 'object' && Object.keys(settings.hooks).length === 0) {
+      const hooks = asRecord(settings.hooks)
+      if (hasZcfApiMarker && hooks && Object.keys(hooks).length === 0) {
         delete settings.hooks
-        result.removedConfigs.push('hooks from settings.json')
+        result.removedConfigs.push(i18n.t('uninstall:zcfHooksRemoved'))
         modified = true
       }
 
@@ -841,8 +832,8 @@ export class ZcfUninstaller {
 
       result.success = true
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('uninstall:zcfSettingsRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('uninstall:zcfSettingsRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -862,16 +853,16 @@ export class ZcfUninstaller {
         return result
       }
 
-      const config = readJsonConfig<Record<string, any>>(claudeJsonPath) || {}
+      const config = readJsonConfig<Record<string, unknown>>(claudeJsonPath) || {}
       let modified = false
-      const mcpServers = config.mcpServers
+      const mcpServers = asRecord(config.mcpServers)
 
       if (mcpServers && typeof mcpServers === 'object') {
         const zcfMcpIds = new Set(ZCF_MCP_SERVER_IDS.map(id => id.toLowerCase()))
         for (const key of Object.keys(mcpServers)) {
           if (zcfMcpIds.has(key.toLowerCase()) && isZcfMcpServerConfig(key, mcpServers[key])) {
             delete mcpServers[key]
-            result.removedConfigs.push(`ZCF MCP server ${key} from .claude.json`)
+            result.removedConfigs.push(i18n.t('uninstall:zcfMcpServerRemoved', { key }))
             modified = true
           }
         }
@@ -885,8 +876,8 @@ export class ZcfUninstaller {
 
       result.success = true
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('uninstall:zcfClaudeConfigRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('uninstall:zcfClaudeConfigRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -905,16 +896,16 @@ export class ZcfUninstaller {
         return result
       }
 
-      const config = readJsonConfig<Record<string, any>>(vscConfigPath) || {}
+      const config = readJsonConfig<Record<string, unknown>>(vscConfigPath) || {}
       if (config.primaryApiKey === 'zcf') {
         delete config.primaryApiKey
         writeJsonConfig(vscConfigPath, config)
-        result.removedConfigs.push('primaryApiKey from ~/.claude/config.json')
+        result.removedConfigs.push(i18n.t('uninstall:zcfPrimaryApiKeyRemoved'))
       }
       result.success = true
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('uninstall:zcfClaudeMarkerRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('uninstall:zcfClaudeMarkerRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -937,10 +928,15 @@ export class ZcfUninstaller {
       const content = String(readFileSync(claudeMdPath, 'utf8'))
       if (isZcfLanguageOnlyClaudeMd(content)) {
         const trashResult = await moveToTrash(claudeMdPath)
-        if (!trashResult[0]?.success)
-          result.warnings.push(getZcfTrashWarning('CLAUDE.md', trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError')))
-        else
+        if (!trashResult[0]?.success) {
+          result.warnings.push(getZcfTrashWarning(
+            'CLAUDE.md',
+            trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError'),
+          ))
+        }
+        else {
           result.removed.push('CLAUDE.md')
+        }
       }
       else {
         const cleanedContent = stripZcfLanguageDirective(content)
@@ -951,8 +947,8 @@ export class ZcfUninstaller {
       }
       result.success = true
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('uninstall:zcfClaudeMdRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('uninstall:zcfClaudeMdRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -976,15 +972,20 @@ export class ZcfUninstaller {
           continue
 
         const trashResult = await moveToTrash(stylePath)
-        if (!trashResult[0]?.success)
-          result.warnings.push(getZcfTrashWarning(`output-styles/${styleName}.md`, trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError')))
-        else
+        if (!trashResult[0]?.success) {
+          result.warnings.push(getZcfTrashWarning(
+            `output-styles/${styleName}.md`,
+            trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError'),
+          ))
+        }
+        else {
           result.removed.push(`output-styles/${styleName}.md`)
+        }
       }
       result.success = true
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('uninstall:zcfOutputStylesRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('uninstall:zcfOutputStylesRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -1029,7 +1030,10 @@ export class ZcfUninstaller {
         const trashResult = await moveToTrash(filePath)
         const displayPath = filePath.replace(claudeDir, '~/.claude')
         if (!trashResult[0]?.success) {
-          result.warnings.push(getZcfTrashWarning(displayPath, trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError')))
+          result.warnings.push(getZcfTrashWarning(
+            displayPath,
+            trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError'),
+          ))
           continue
         }
 
@@ -1037,8 +1041,8 @@ export class ZcfUninstaller {
       }
       result.success = true
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('uninstall:zcfWorkflowRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('uninstall:zcfWorkflowRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -1072,7 +1076,10 @@ export class ZcfUninstaller {
           const trashResult = await moveToTrash(skillPath)
           const displayPath = skillPath.replace(homedir(), '~')
           if (!trashResult[0]?.success) {
-            result.warnings.push(getZcfTrashWarning(displayPath, trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError')))
+            result.warnings.push(getZcfTrashWarning(
+              displayPath,
+              trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError'),
+            ))
             continue
           }
           result.removed.push(`${displayPath}/`)
@@ -1080,8 +1087,8 @@ export class ZcfUninstaller {
       }
       result.success = true
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('uninstall:zcfSkillsRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('uninstall:zcfSkillsRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -1100,15 +1107,20 @@ export class ZcfUninstaller {
           continue
 
         const trashResult = await moveToTrash(legacyPath)
-        if (!trashResult[0]?.success)
-          result.warnings.push(getZcfTrashWarning(legacyPath.replace(homedir(), '~'), trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError')))
-        else
+        if (!trashResult[0]?.success) {
+          result.warnings.push(getZcfTrashWarning(
+            legacyPath.replace(homedir(), '~'),
+            trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError'),
+          ))
+        }
+        else {
           result.removed.push(legacyPath.replace(homedir(), '~'))
+        }
       }
       result.success = true
     }
-    catch (error: any) {
-      result.errors.push(i18n.t('uninstall:zcfLegacyConfigRemovalFailed', { error: error.message }))
+    catch (error: unknown) {
+      result.errors.push(i18n.t('uninstall:zcfLegacyConfigRemovalFailed', { error: getErrorMessage(error) }))
     }
 
     return result
@@ -1119,7 +1131,7 @@ export class ZcfUninstaller {
    * The Claude Code CLI, user settings, and backups are intentionally kept.
    */
   async uninstallZcfConfig(): Promise<UninstallResult> {
-    const results = []
+    const results: UninstallResult[] = []
     results.push(await this.removeZcfSettings())
     results.push(await this.removeZcfClaudeConfig())
     results.push(await this.removeZcfClaudeVscConfig())
@@ -1168,8 +1180,8 @@ export class ZcfUninstaller {
             result.removed.push(dir.name)
           }
         }
-        catch (error: any) {
-          result.warnings.push(`Failed to remove ${dir.name}: ${error.message}`)
+        catch (error: unknown) {
+          result.warnings.push(`Failed to remove ${dir.name}: ${getErrorMessage(error)}`)
         }
       }
 
@@ -1185,8 +1197,8 @@ export class ZcfUninstaller {
           await exec('npm', ['uninstall', '-g', pkg])
           result.removed.push(`${pkg} package`)
         }
-        catch (error: any) {
-          if (error.message.includes('not found') || error.message.includes('not installed')) {
+        catch (error: unknown) {
+          if (getErrorMessage(error).includes('not found') || getErrorMessage(error).includes('not installed')) {
             if (pkg.includes('claude-code-router')) {
               result.warnings.push(i18n.t('uninstall:ccrPackageNotFound'))
             }
@@ -1198,13 +1210,13 @@ export class ZcfUninstaller {
             }
           }
           else {
-            result.warnings.push(`Failed to uninstall ${pkg}: ${error.message}`)
+            result.warnings.push(`Failed to uninstall ${pkg}: ${getErrorMessage(error)}`)
           }
         }
       }
     }
-    catch (error: any) {
-      result.errors.push(`Complete uninstall failed: ${error.message}`)
+    catch (error: unknown) {
+      result.errors.push(`Complete uninstall failed: ${getErrorMessage(error)}`)
       result.success = false
     }
 
@@ -1225,12 +1237,12 @@ export class ZcfUninstaller {
         const result = await this.executeUninstallItem(item)
         results.push(result)
       }
-      catch (error: any) {
+      catch (error: unknown) {
         results.push({
           success: false,
           removed: [],
           removedConfigs: [],
-          errors: [`Failed to execute ${item}: ${error.message}`],
+          errors: [`Failed to execute ${item}: ${getErrorMessage(error)}`],
           warnings: [],
         })
       }

@@ -140,7 +140,10 @@ function ensureZcfProviderMarker(content: string, providerId: string): string {
     return content
 
   const lines = content.split('\n')
-  const markerPattern = new RegExp(`^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}\\s*$`, 'i')
+  const markerPattern = new RegExp(
+    `^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}\\s*$`,
+    'i',
+  )
   if (lines.slice(bounds.start, bounds.end).some(line => markerPattern.test(line.trim())))
     return content
 
@@ -165,7 +168,10 @@ export function upsertCodexProvider(providerId: string, provider: CodexProvider)
   let content = readFile(CODEX_CONFIG_FILE) || ''
   const existingSection = getProviderSectionBounds(content, providerId)
   const existingLines = existingSection ? content.split('\n').slice(existingSection.start, existingSection.end) : []
-  const markerPattern = new RegExp(`^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}\\s*$`, 'i')
+  const markerPattern = new RegExp(
+    `^${escapeRegex(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegex(providerId)}\\s*$`,
+    'i',
+  )
   const hasZcfMarker = existingLines.some(line => markerPattern.test(line.trim()))
   const basePath = `model_providers.${providerId}`
 

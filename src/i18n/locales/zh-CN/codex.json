@@ -71,6 +71,7 @@
   "resourceTrashFailed": "将 {{resource}} 移至废纸篓失败：{{error}}",
   "systemPromptRemovalFailed": "移除系统提示词失败：{{error}}",
   "workflowRemovalFailed": "移除工作流提示词失败：{{error}}",
+  "uninstallError": "Codex 卸载过程中发生错误：{{error}}",
   "setupComplete": "✔ Codex 设置完成",
   "systemPromptPrompt": "请选择系统提示词风格",
   "workflowSelectionPrompt": "选择要安装的工作流类型（多选）",
