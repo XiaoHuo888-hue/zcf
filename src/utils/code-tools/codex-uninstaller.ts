@@ -148,6 +148,47 @@ const LEGACY_CODEX_SKILL_FINGERPRINTS: Record<string, string[]> = {
   'bmad-init': ['d1f0c99deb1c779e54943643f3d55dd38a57ddfc788edeee2b953dbeb6740e08', '075253f5484f859f71d4c9af37eda901ea7d47cd894fe1ea85bf781453d41b46'],
 }
 
+// Hashes of the markerless system prompts written to AGENTS.md before the
+// ownership marker was introduced. Exact snapshots preserve modified files.
+const LEGACY_CODEX_SYSTEM_PROMPT_FINGERPRINTS = [
+  'c6123ef59f88d2bb19f898982f12856f61aff4b8aca1568aa5d997a2644d8f47',
+  '2200569c7145f79a3b5083dce17107e47280e1ffe6746df10decfc610472dec6',
+  'c2519960623294ad78477c755548bb38d134865461cb3e98f164cccdf0b796c0',
+  'e957a4da6d42cbadbb0e77c5769137c7e285f7aec1317482508481a9c24d0e2d',
+  '5c45b78302268de3f2b20e0539daad9fe1d38d8f9c1c515c1cd629102188488b',
+  '5dc6e6a2eb2a41d6ed49329afd89ec7d434eb78f01d225a35d371cbfa697dd81',
+  '8873b456a7bd61305c070bc3f26aa0b3ab3ff316a1e58718f6a49f35ffc22624',
+  'd04aa4a8faa39cf5f77330c55d48c5604e57ffb2883b4f86f4ab3ef4507e5418',
+  '6dbf93026f06b9e50ee4009ad60f3d6648711941f5150ad7acbf04f2a5676d23',
+  '533f3efec3bec4be93028785f5aedd06ffed8759ea39287ad1011ec9afd181ff',
+  '361094e406f97b00f6f1eb8deb24d4425dfc99e27fa6b37ebbf4439ef6d0adba',
+  'a87607a9a8e788df025b4ffb336d82e9476755203a5e9ee76f825feb404acfb7',
+]
+
+const LEGACY_CODEX_LANGUAGE_DIRECTIVE = /\n+\*\*Most Important:Always respond in [^*\r\n]+\*\*\s*$/i
+
+function getLegacyCodexSystemPromptBody(content: string): string | null {
+  const normalizedContent = content.replace(/\r\n?/g, '\n').trimEnd()
+  if (LEGACY_CODEX_SYSTEM_PROMPT_FINGERPRINTS.includes(hashConfigValue(normalizedContent)))
+    return normalizedContent
+
+  const directive = normalizedContent.match(LEGACY_CODEX_LANGUAGE_DIRECTIVE)
+  if (!directive || directive.index === undefined)
+    return null
+
+  const body = normalizedContent.slice(0, directive.index).trimEnd()
+  return LEGACY_CODEX_SYSTEM_PROMPT_FINGERPRINTS.includes(hashConfigValue(body)) ? body : null
+}
+
+function stripLegacyCodexLanguageDirective(content: string): string | null {
+  const normalizedContent = content.replace(/\r\n?/g, '\n')
+  const directive = normalizedContent.match(LEGACY_CODEX_LANGUAGE_DIRECTIVE)
+  if (!directive || directive.index === undefined)
+    return null
+
+  return normalizedContent.slice(0, directive.index).trimEnd()
+}
+
 const ZCF_PROVIDER_HEADER = /^#\s*---\s*model provider added by ZCF\s*---\s*$/i
 const ZCF_MCP_HEADER = /^#\s*---\s*MCP servers added by ZCF\s*---\s*$/i
 const ZCF_PROVIDER_MARKER_PREFIX = '# ZCF managed provider:'
@@ -799,7 +840,9 @@ export class CodexUninstaller {
       if (await pathExists(CODEX_AGENTS_FILE)) {
         const content = readTextFile(CODEX_AGENTS_FILE)
         const promptOwnership = content === null ? null : getZcfSystemPromptContent(content)
-        const ownsWholeFile = content !== null && isZcfSystemPromptContent(content)
+        const legacyPromptBody = content === null ? null : getLegacyCodexSystemPromptBody(content)
+        const ownsWholeFile = content !== null
+          && (isZcfSystemPromptContent(content) || legacyPromptBody !== null)
 
         if (ownsWholeFile) {
           const trashResult = await moveToTrash(CODEX_AGENTS_FILE)
@@ -818,8 +861,8 @@ export class CodexUninstaller {
           const markedContent = stripZcfLanguageDirective(contentBody)
           const cleanedContent = markedContent !== null
             ? markedContent.trimEnd()
-            : promptOwnership !== null && isZcfSystemPromptContent(content)
-              ? contentBody.replace(/\*\*Most Important:\s*Always respond in [^*]+\*\*\s*/gi, '').trimEnd()
+            : promptOwnership === null
+              ? stripLegacyCodexLanguageDirective(contentBody)
               : null
           if (cleanedContent !== null) {
             writeFileSync(CODEX_AGENTS_FILE, `${cleanedContent}\n`)

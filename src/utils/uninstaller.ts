@@ -81,6 +81,36 @@ const ZCF_OUTPUT_STYLE_NAMES = [
   'rem-engineer',
 ] as const
 
+// Hashes of the markerless output styles shipped before ownership markers
+// were introduced. Exact snapshots let compatibility cleanup remove old ZCF
+// styles while retaining styles that users edited or extended.
+const LEGACY_ZCF_OUTPUT_STYLE_FINGERPRINTS: Record<string, string[]> = {
+  'engineer-professional': [
+    'c6123ef59f88d2bb19f898982f12856f61aff4b8aca1568aa5d997a2644d8f47',
+    '8873b456a7bd61305c070bc3f26aa0b3ab3ff316a1e58718f6a49f35ffc22624',
+  ],
+  'laowang-engineer': [
+    '2200569c7145f79a3b5083dce17107e47280e1ffe6746df10decfc610472dec6',
+    'd04aa4a8faa39cf5f77330c55d48c5604e57ffb2883b4f86f4ab3ef4507e5418',
+  ],
+  'leibus-engineer': [
+    'c2519960623294ad78477c755548bb38d134865461cb3e98f164cccdf0b796c0',
+    '6dbf93026f06b9e50ee4009ad60f3d6648711941f5150ad7acbf04f2a5676d23',
+  ],
+  'nekomata-engineer': [
+    'e957a4da6d42cbadbb0e77c5769137c7e285f7aec1317482508481a9c24d0e2d',
+    '533f3efec3bec4be93028785f5aedd06ffed8759ea39287ad1011ec9afd181ff',
+  ],
+  'ojousama-engineer': [
+    '5c45b78302268de3f2b20e0539daad9fe1d38d8f9c1c515c1cd629102188488b',
+    '361094e406f97b00f6f1eb8deb24d4425dfc99e27fa6b37ebbf4439ef6d0adba',
+  ],
+  'rem-engineer': [
+    '5dc6e6a2eb2a41d6ed49329afd89ec7d434eb78f01d225a35d371cbfa697dd81',
+    'a87607a9a8e788df025b4ffb336d82e9476755203a5e9ee76f825feb404acfb7',
+  ],
+}
+
 const ZCF_LEGACY_WORKFLOW_FILES = [
   'init-project.md',
   'workflow.md',
@@ -246,6 +276,23 @@ function isZcfMcpServerConfig(serverId: string, server: unknown): boolean {
       return typeof candidateEnv[key] === 'string'
     return candidateEnv[key] === value
   })
+}
+
+function isLegacyZcfLanguageDirectiveContent(content: string): boolean {
+  return /^Always respond in [^\r\n]+$/i.test(content.trim())
+}
+
+function stripLegacyZcfLanguageDirective(content: string): string | null {
+  const directive = content.match(/^Always respond in [^\r\n]+(?:\r?\n|\r)/i)
+  if (!directive)
+    return null
+
+  return content.slice(directive[0].length).replace(/^(?:\r?\n|\r)/, '')
+}
+
+function isZcfOutputStyleFileContent(styleName: string, content: string): boolean {
+  return isZcfOutputStyleContent(styleName, content)
+    || isLegacyZcfResourceContent(content, LEGACY_ZCF_OUTPUT_STYLE_FINGERPRINTS[styleName] || [])
 }
 
 function isZcfLegacyCommand(filePath: string, content: string): boolean {
@@ -846,7 +893,11 @@ export class ZcfUninstaller {
             && ZCF_API_ENV_KEYS.has(key)
             && typeof env[key] === 'string'
             && zcfManagedEnvHashes?.[key] === hashConfigValue(env[key])
-          if (isTemplateValue || isMarkedApiValue) {
+          const isLegacyMarkedApiValue = hasZcfApiMarker
+            && zcfManagedEnvHashes === null
+            && ZCF_API_ENV_KEYS.has(key)
+            && typeof env[key] === 'string'
+          if (isTemplateValue || isMarkedApiValue || isLegacyMarkedApiValue) {
             delete env[key]
             result.removedConfigs.push(i18n.t('uninstall:zcfSettingsEnvRemoved', { key }))
             modified = true
@@ -862,7 +913,7 @@ export class ZcfUninstaller {
       if (outputStyle && (ZCF_OUTPUT_STYLE_NAMES as readonly string[]).includes(outputStyle)) {
         const stylePath = join(homedir(), '.claude', 'output-styles', `${outputStyle}.md`)
         const styleContent = await pathExists(stylePath) ? readTextFile(stylePath) : null
-        if (styleContent && isZcfOutputStyleContent(outputStyle, styleContent)) {
+        if (styleContent && isZcfOutputStyleFileContent(outputStyle, styleContent)) {
           delete settings.outputStyle
           result.removedConfigs.push(i18n.t('uninstall:zcfOutputStyleRemoved'))
           modified = true
@@ -979,8 +1030,11 @@ export class ZcfUninstaller {
             && typeof serverEnv?.EXA_API_KEY === 'string'
             && ownershipMarker === hashConfigValue(serverEnv.EXA_API_KEY)
           const isMarkedOwned = key.toLowerCase() !== 'exa' && ownershipMarker !== undefined
+          const isLegacyOwned = key.toLowerCase() !== 'exa'
+            && ownershipMarker === undefined
+            && isZcfMcpServerConfig(key, server)
           if (zcfMcpIds.has(key.toLowerCase())
-            && (isMarkedOwned || isExaOwned)
+            && (isMarkedOwned || isExaOwned || isLegacyOwned)
             && isZcfMcpServerConfig(key, server)) {
             delete mcpServers[key]
             result.removedConfigs.push(i18n.t('uninstall:zcfMcpServerRemoved', { key }))
@@ -1077,7 +1131,8 @@ export class ZcfUninstaller {
 
       const content = String(readFileSync(claudeMdPath, 'utf8'))
       let cleanupFailed = false
-      if (isZcfLanguageDirectiveContent(content)) {
+      const isLegacyWholeFile = isLegacyZcfLanguageDirectiveContent(content)
+      if (isZcfLanguageDirectiveContent(content) || isLegacyWholeFile) {
         const trashResult = await moveToTrash(claudeMdPath)
         if (!trashResult[0]?.success) {
           cleanupFailed = true
@@ -1091,7 +1146,7 @@ export class ZcfUninstaller {
         }
       }
       else {
-        const cleanedContent = stripZcfLanguageDirective(content)
+        const cleanedContent = stripZcfLanguageDirective(content) ?? stripLegacyZcfLanguageDirective(content)
         if (cleanedContent !== null) {
           writeFileSync(claudeMdPath, cleanedContent)
           result.removedConfigs.push(i18n.t('uninstall:zcfLanguageDirectiveRemoved'))
@@ -1121,7 +1176,7 @@ export class ZcfUninstaller {
           continue
 
         const styleContent = readTextFile(stylePath)
-        if (!styleContent || !isZcfOutputStyleContent(styleName, styleContent))
+        if (!styleContent || !isZcfOutputStyleFileContent(styleName, styleContent))
           continue
 
         const trashResult = await moveToTrash(stylePath)

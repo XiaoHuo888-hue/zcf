@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('node:fs', () => ({
@@ -64,6 +65,10 @@ const {
 } = await import('../../src/utils/config-ownership')
 const { ZcfUninstaller } = await import('../../src/utils/uninstaller')
 const { CodexUninstaller } = await import('../../src/utils/code-tools/codex-uninstaller')
+const legacyOutputStyleContent = await readFile(
+  new URL('../../templates/common/output-styles/en/engineer-professional.md', import.meta.url),
+  'utf8',
+)
 
 const mockPathExists = vi.mocked(pathExists)
 const mockReadFileSync = vi.mocked(readFileSync)
@@ -230,6 +235,27 @@ ZCF style content.
       expect(mockWriteJsonConfig).not.toHaveBeenCalled()
     })
 
+    it('removes a markerless legacy Claude MCP server with its canonical shape', async () => {
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadJsonConfig.mockReturnValue({
+        mcpServers: {
+          context7: {
+            command: 'npx',
+            args: ['-y', '@upstash/context7-mcp@latest'],
+            env: {},
+          },
+          personal: { command: 'custom' },
+        },
+      })
+
+      const result = await new ZcfUninstaller().removeZcfClaudeConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.claude.json', {
+        mcpServers: { personal: { command: 'custom' } },
+      })
+    })
+
     it('removes an Exa MCP server only with its ownership fingerprint', async () => {
       mockPathExists.mockResolvedValue(true as any)
       mockReadJsonConfig.mockReturnValue({
@@ -312,6 +338,24 @@ disable-model-invocation: true
       expect(mockWriteJsonConfig).not.toHaveBeenCalled()
     })
 
+    it('removes API environment values from the legacy primary API marker', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => {
+        return filePath === '/home/user/.claude/settings.json' || filePath === '/home/user/.claude/config.json'
+      })
+      mockReadJsonConfig.mockImplementation((filePath: string) => {
+        if (filePath.endsWith('/config.json'))
+          return { primaryApiKey: 'zcf' }
+        return { env: { ANTHROPIC_API_KEY: 'legacy-key', USER_ENV: 'keep' } }
+      })
+
+      const result = await new ZcfUninstaller().removeZcfSettings()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.claude/settings.json', {
+        env: { USER_ENV: 'keep' },
+      })
+    })
+
     it('strips the ZCF language directive while preserving appended user content', async () => {
       mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.claude/CLAUDE.md')
       mockReadFileSync.mockReturnValue(`${markZcfLanguageDirective('Always respond in English')}\n# User instructions\nKeep this content.\n`)
@@ -327,14 +371,14 @@ disable-model-invocation: true
       expect(result.removedConfigs).toContain('uninstall:zcfLanguageDirectiveRemoved')
     })
 
-    it('preserves an unmarked Claude language directive', async () => {
+    it('removes the legacy markerless Claude language directive', async () => {
       mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.claude/CLAUDE.md')
       mockReadFileSync.mockReturnValue('Always respond in English\n')
 
       const result = await new ZcfUninstaller().removeZcfClaudeMd()
 
       expect(result.success).toBe(true)
-      expect(mockMoveToTrash).not.toHaveBeenCalled()
+      expect(mockMoveToTrash).toHaveBeenCalledWith('/home/user/.claude/CLAUDE.md')
       expect(mockWriteFileSync).not.toHaveBeenCalled()
     })
 
@@ -352,6 +396,16 @@ description: ZCF style\r
 ZCF style content.\r
 `
       mockReadFileSync.mockReturnValue(markZcfResourceContent(styleContent).replace(/\n/g, '\r\n'))
+
+      const result = await new ZcfUninstaller().removeZcfOutputStyles()
+
+      expect(result.success).toBe(true)
+      expect(mockMoveToTrash).toHaveBeenCalledWith('/home/user/.claude/output-styles/engineer-professional.md')
+    })
+
+    it('removes a markerless legacy output style', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.claude/output-styles/engineer-professional.md')
+      mockReadFileSync.mockReturnValue(legacyOutputStyleContent)
 
       const result = await new ZcfUninstaller().removeZcfOutputStyles()
 
@@ -1260,6 +1314,16 @@ model = "user-model"
       const prompt = markZcfSystemPrompt('# ZCF system prompt\n')
       mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.codex/AGENTS.md')
       mockReadFileSync.mockReturnValue(prompt)
+
+      const result = await new CodexUninstaller().removeZcfSystemPrompt()
+
+      expect(result.success).toBe(true)
+      expect(mockMoveToTrash).toHaveBeenCalledWith('/home/user/.codex/AGENTS.md')
+    })
+
+    it('removes a markerless legacy output-style AGENTS.md', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => filePath === '/home/user/.codex/AGENTS.md')
+      mockReadFileSync.mockReturnValue(legacyOutputStyleContent)
 
       const result = await new CodexUninstaller().removeZcfSystemPrompt()
 
