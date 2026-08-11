@@ -570,17 +570,22 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
   let removedApiConfig = false
   let removedMcpConfig = false
   let currentSection: string | null = null
+  let zcfGlobalHeaderActive = false
 
   for (const line of lines) {
     const trimmed = line.trim()
 
     if (ZCF_PROVIDER_HEADER.test(trimmed)) {
+      currentSection = null
       skippedSection = null
+      zcfGlobalHeaderActive = true
       removedApiConfig = true
       continue
     }
     if (ZCF_MCP_HEADER.test(trimmed)) {
+      currentSection = null
       skippedSection = null
+      zcfGlobalHeaderActive = false
       removedMcpConfig = true
       continue
     }
@@ -589,6 +594,7 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
     if (sectionMatch) {
       currentSection = sectionMatch[1]
       skippedSection = null
+      zcfGlobalHeaderActive = false
 
       const isProviderSection = currentSection.startsWith('model_providers.')
       const isMcpSection = currentSection.startsWith('mcp_servers.')
@@ -632,16 +638,18 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       const modelProviderMatch = trimmed.match(/^#?\s*model_provider\s*=\s*["']([^"']+)["']/)
       if (modelProviderMatch) {
         const providerId = modelProviderMatch[1]
-        if (isZcfTopLevelFieldOwned(lines, 'model_provider', providerId)
+        if (zcfGlobalHeaderActive
+          || isZcfTopLevelFieldOwned(lines, 'model_provider', providerId)
           || legacyProviderIds.has(providerId.toLowerCase())) {
           providerIds.push(providerId)
           removedApiConfig = true
           continue
         }
       }
-      const model = getTopLevelFieldValue(lines, 'model')
+      const modelMatch = trimmed.match(/^#?\s*model\s*=\s*["']([^"']+)["']/)
+      const model = modelMatch?.[1] || getTopLevelFieldValue(lines, 'model')
       if (model !== null && /^#?\s*model\s*=/.test(trimmed)
-        && isZcfTopLevelFieldOwned(lines, 'model', model)) {
+        && (zcfGlobalHeaderActive || isZcfTopLevelFieldOwned(lines, 'model', model))) {
         removedApiConfig = true
         continue
       }

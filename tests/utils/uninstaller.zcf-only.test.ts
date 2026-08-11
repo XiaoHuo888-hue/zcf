@@ -871,6 +871,41 @@ value = "keep"
       })
     })
 
+    it('removes legacy global fields even when the ZCF header follows a section', async () => {
+      const configContent = `[custom]
+value = "keep"
+
+# --- model provider added by ZCF ---
+model = "gpt-5.2"
+model_provider = "legacy-provider"
+
+[model_providers.legacy-provider]
+name = "Legacy Provider"
+base_url = "https://legacy.example.com/v1"
+wire_api = "responses"
+env_key = "LEGACY_API_KEY"
+requires_openai_auth = false
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml') || filePath.endsWith('/auth.json'))
+      mockReadFileSync.mockReturnValue(configContent)
+      mockReadJsonConfig.mockReturnValue({ LEGACY_API_KEY: 'legacy-secret', USER_API_KEY: 'keep' })
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.not.stringContaining('model = "gpt-5.2"'),
+      )
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.not.stringContaining('model_provider = "legacy-provider"'),
+      )
+      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.codex/auth.json', {
+        USER_API_KEY: 'keep',
+      })
+    })
+
     it('preserves user MCP sections appended after the ZCF marker', async () => {
       const configContent = `# --- MCP servers added by ZCF ---
 [mcp_servers.context7]

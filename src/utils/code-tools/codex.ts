@@ -886,15 +886,18 @@ export function renderCodexConfig(data: CodexConfigData): string {
       lines.push('')
       lines.push(`[model_providers.${provider.id}]`)
       lines.push(`# ZCF managed provider: ${provider.id}`)
-      lines.push(`name = "${provider.name}"`)
-      lines.push(`base_url = "${provider.baseUrl}"`)
-      lines.push(`wire_api = "${provider.wireApi}"`)
-      lines.push(`temp_env_key = "${provider.tempEnvKey}"`)
-      lines.push(`requires_openai_auth = ${provider.requiresOpenaiAuth}`)
+      const providerBody = [
+        `name = "${provider.name}"`,
+        `base_url = "${provider.baseUrl}"`,
+        `wire_api = "${provider.wireApi}"`,
+        `temp_env_key = "${provider.tempEnvKey}"`,
+        `requires_openai_auth = ${provider.requiresOpenaiAuth}`,
+      ]
       // Add model field if present
-      if (provider.model) {
-        lines.push(`model = "${provider.model}"`)
-      }
+      if (provider.model)
+        providerBody.push(`model = "${provider.model}"`)
+      lines.push(`# ZCF managed provider snapshot: ${provider.id} ${hashConfigValue(providerBody.join('\n'))}`)
+      lines.push(...providerBody)
     }
   }
 
