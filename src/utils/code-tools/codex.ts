@@ -12,6 +12,7 @@ import { x } from 'tinyexec'
 // Removed MCP config imports; MCP configuration moved to codex-configure.ts
 import { AI_OUTPUT_LANGUAGES, CODEX_AGENTS_FILE, CODEX_AUTH_FILE, CODEX_CONFIG_FILE, CODEX_DIR, CODEX_PROMPTS_DIR, SUPPORTED_LANGS, ZCF_CONFIG_FILE } from '../../constants'
 import { ensureI18nInitialized, format, i18n } from '../../i18n'
+import { hashConfigValue } from '../config-ownership'
 import { copyDir, copyFile, ensureDir, exists, readFile, writeFile } from '../fs-operations'
 import { readJsonConfig, writeJsonConfig } from '../json-config'
 import { normalizeTomlPath, wrapCommandWithSudo } from '../platform'
@@ -876,6 +877,7 @@ export function renderCodexConfig(data: CodexConfigData): string {
     for (const provider of data.providers) {
       lines.push('')
       lines.push(`[model_providers.${provider.id}]`)
+      lines.push(`# ZCF managed provider: ${provider.id}`)
       lines.push(`name = "${provider.name}"`)
       lines.push(`base_url = "${provider.baseUrl}"`)
       lines.push(`wire_api = "${provider.wireApi}"`)
@@ -894,6 +896,10 @@ export function renderCodexConfig(data: CodexConfigData): string {
     lines.push('# --- MCP servers added by ZCF ---')
     for (const service of data.mcpServices) {
       lines.push(`[mcp_servers.${service.id}]`)
+      const apiKey = service.id.toLowerCase() === 'exa' ? service.env?.EXA_API_KEY : undefined
+      lines.push(typeof apiKey === 'string'
+        ? `# ZCF managed MCP: ${service.id} ${hashConfigValue(apiKey)}`
+        : `# ZCF managed MCP: ${service.id}`)
       // Normalize Windows paths: convert backslashes to forward slashes
       // Same approach as getSystemRoot() for consistency
       const normalizedCommand = normalizeTomlPath(service.command)

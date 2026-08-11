@@ -14,6 +14,7 @@ import {
   setPrimaryApiKey,
   writeMcpConfig,
 } from '../../../src/utils/claude-config'
+import { hashConfigValue } from '../../../src/utils/config-ownership'
 
 // Mock dependencies
 vi.mock('../../../src/constants', () => ({
@@ -178,6 +179,19 @@ describe('claude-config', () => {
         command: 'new',
         args: ['new'],
       })
+    })
+
+    it('should fingerprint ZCF-managed Exa credentials', () => {
+      const result = mergeMcpServers(null, {
+        exa: {
+          type: 'stdio',
+          command: 'npx',
+          args: ['-y', 'exa-mcp-server@latest'],
+          env: { EXA_API_KEY: 'zcf-key' },
+        },
+      })
+
+      expect(result.zcfManagedMcpServers).toEqual({ exa: hashConfigValue('zcf-key') })
     })
   })
 

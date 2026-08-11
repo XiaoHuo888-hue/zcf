@@ -404,7 +404,7 @@ describe('zcfUninstaller - Edge Cases', () => {
 
       const result = await uninstaller.removeZcfConfig()
 
-      expect(result.success).toBe(true)
+      expect(result.success).toBe(false)
       expect(result.warnings[0]).toContain('zcfResourceTrashFailed')
     })
   })

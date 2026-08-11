@@ -267,7 +267,7 @@ async function executeZcfOnlyUninstall(uninstaller: ZcfUninstaller): Promise<voi
   console.log(ansis.cyan(i18n.t('uninstall:processingZcfOnly')))
 
   const result = await uninstaller.uninstallZcfConfig()
-  displayUninstallResult('custom', [result])
+  displayUninstallResult('zcf', [result])
 }
 
 /**
@@ -304,7 +304,7 @@ async function executeCustomUninstall(uninstaller: ZcfUninstaller, items: Uninst
 /**
  * Display uninstall results with proper formatting
  */
-function displayUninstallResult(mode: 'complete' | 'custom', results: any[]): void {
+function displayUninstallResult(mode: 'complete' | 'custom' | 'zcf', results: any[]): void {
   console.log('')
   console.log(ansis.cyan('─'.repeat(50)))
 
@@ -368,6 +368,18 @@ function displayUninstallResult(mode: 'complete' | 'custom', results: any[]): vo
     }
     else {
       console.log(ansis.yellow.bold(`⚠ ${i18n.t('uninstall:completePartialSuccess')}`))
+    }
+  }
+  else if (mode === 'zcf') {
+    const hasFailure = results.some(result => !result.success)
+    if (!hasFailure) {
+      console.log(ansis.green.bold(`✔ ${i18n.t('uninstall:zcfOnlySuccess')}`))
+    }
+    else if (totalRemovedFiles > 0 || totalRemovedConfigs > 0) {
+      console.log(ansis.yellow.bold(`⚠ ${i18n.t('uninstall:zcfOnlyPartialSuccess')}`))
+    }
+    else {
+      console.log(ansis.red.bold(`✖ ${i18n.t('uninstall:zcfOnlyFailed')}`))
     }
   }
   else {

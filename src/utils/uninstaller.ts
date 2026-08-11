@@ -13,6 +13,7 @@ import { readJsonConfig, writeJsonConfig } from './json-config'
 import { moveToTrash } from './trash'
 import {
   asRecord,
+  formatHomePath,
   getErrorMessage,
   hasFrontmatterValue,
   isZcfOutputStyleContent,
@@ -169,7 +170,7 @@ function isZcfMcpServerConfig(serverId: string, server: unknown): boolean {
     return false
   return Object.entries(expectedEnv).every(([key, value]) => {
     if (serverId.toLowerCase() === 'exa' && key === 'EXA_API_KEY')
-      return Object.prototype.hasOwnProperty.call(candidateEnv, key)
+      return typeof candidateEnv[key] === 'string'
     return candidateEnv[key] === value
   })
 }
@@ -708,11 +709,13 @@ export class ZcfUninstaller {
 
     try {
       const zcfConfigPath = ZCF_CONFIG_FILE
-      const relativeName = zcfConfigPath.replace(homedir(), '~')
+      const relativeName = formatHomePath(zcfConfigPath, homedir())
+      let cleanupFailed = false
 
       if (await pathExists(zcfConfigPath)) {
         const trashResult = await moveToTrash(zcfConfigPath)
         if (!trashResult[0]?.success) {
+          cleanupFailed = true
           result.warnings.push(getZcfTrashWarning(
             relativeName,
             trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError'),
@@ -721,7 +724,7 @@ export class ZcfUninstaller {
         else {
           result.removed.push(relativeName)
         }
-        result.success = true
+        result.success = !cleanupFailed
       }
       else {
         result.warnings.push(i18n.t('uninstall:zcfConfigNotFound'))
@@ -758,6 +761,11 @@ export class ZcfUninstaller {
         : null
       const hasZcfApiMarker = claudeVscConfig?.primaryApiKey === 'zcf'
       const zcfManagedEnvHashes = asRecord(claudeVscConfig?.zcfManagedEnvHashes)
+      const zcfManagedSettingsFields = new Set(
+        Array.isArray(claudeVscConfig?.zcfManagedSettingsFields)
+          ? claudeVscConfig.zcfManagedSettingsFields.filter((field): field is string => typeof field === 'string')
+          : [],
+      )
       const env = asRecord(settings.env)
       const hasCompleteTemplateEnv = env !== null
         && Object.entries(ZCF_TEMPLATE_ENV_VALUES).every(([key, value]) => env[key] === value)
@@ -828,14 +836,16 @@ export class ZcfUninstaller {
         }
       }
 
-      if (hasZcfApiMarker && settings.includeCoAuthoredBy === false) {
+      if ((hasZcfApiMarker || zcfManagedSettingsFields.has('includeCoAuthoredBy'))
+        && settings.includeCoAuthoredBy === false) {
         delete settings.includeCoAuthoredBy
         result.removedConfigs.push(i18n.t('uninstall:zcfIncludeCoAuthoredByRemoved'))
         modified = true
       }
 
       const hooks = asRecord(settings.hooks)
-      if (hasZcfApiMarker && hooks && Object.keys(hooks).length === 0) {
+      if ((hasZcfApiMarker || zcfManagedSettingsFields.has('hooks'))
+        && hooks && Object.keys(hooks).length === 0) {
         delete settings.hooks
         result.removedConfigs.push(i18n.t('uninstall:zcfHooksRemoved'))
         modified = true
@@ -870,11 +880,24 @@ export class ZcfUninstaller {
       const config = readJsonConfig<Record<string, unknown>>(claudeJsonPath) || {}
       let modified = false
       const mcpServers = asRecord(config.mcpServers)
+      const zcfManagedMcpServers = asRecord(config.zcfManagedMcpServers)
 
       if (mcpServers && typeof mcpServers === 'object') {
         const zcfMcpIds = new Set(ZCF_MCP_SERVER_IDS.map(id => id.toLowerCase()))
         for (const key of Object.keys(mcpServers)) {
-          if (zcfMcpIds.has(key.toLowerCase()) && isZcfMcpServerConfig(key, mcpServers[key])) {
+          const ownershipHash = typeof zcfManagedMcpServers?.[key.toLowerCase()] === 'string'
+            ? zcfManagedMcpServers[key.toLowerCase()] as string
+            : undefined
+          const server = mcpServers[key]
+          const serverRecord = asRecord(server)
+          const serverEnv = asRecord(serverRecord?.env)
+          const isExaOwned = key.toLowerCase() === 'exa'
+            && ownershipHash !== undefined
+            && typeof serverEnv?.EXA_API_KEY === 'string'
+            && ownershipHash === hashConfigValue(serverEnv.EXA_API_KEY)
+          if (zcfMcpIds.has(key.toLowerCase())
+            && (key.toLowerCase() !== 'exa' || isExaOwned)
+            && isZcfMcpServerConfig(key, server)) {
             delete mcpServers[key]
             result.removedConfigs.push(i18n.t('uninstall:zcfMcpServerRemoved', { key }))
             modified = true
@@ -883,6 +906,13 @@ export class ZcfUninstaller {
         if (modified && Object.keys(mcpServers).length === 0) {
           delete config.mcpServers
         }
+      }
+
+      if (zcfManagedMcpServers) {
+        delete zcfManagedMcpServers.exa
+        if (Object.keys(zcfManagedMcpServers).length === 0)
+          delete config.zcfManagedMcpServers
+        modified = true
       }
 
       if (modified)
@@ -911,11 +941,16 @@ export class ZcfUninstaller {
       }
 
       const config = readJsonConfig<Record<string, unknown>>(vscConfigPath) || {}
-      if (config.primaryApiKey === 'zcf') {
+      const hasPrimaryApiMarker = config.primaryApiKey === 'zcf'
+      const hasOwnershipMetadata = Array.isArray(config.zcfManagedSettingsFields)
+        || asRecord(config.zcfManagedEnvHashes) !== null
+      if (hasPrimaryApiMarker || hasOwnershipMetadata) {
         delete config.primaryApiKey
         delete config.zcfManagedEnvHashes
+        delete config.zcfManagedSettingsFields
         writeJsonConfig(vscConfigPath, config)
-        result.removedConfigs.push(i18n.t('uninstall:zcfPrimaryApiKeyRemoved'))
+        if (hasPrimaryApiMarker)
+          result.removedConfigs.push(i18n.t('uninstall:zcfPrimaryApiKeyRemoved'))
       }
       result.success = true
     }
@@ -941,9 +976,11 @@ export class ZcfUninstaller {
       }
 
       const content = String(readFileSync(claudeMdPath, 'utf8'))
+      let cleanupFailed = false
       if (isZcfLanguageOnlyClaudeMd(content)) {
         const trashResult = await moveToTrash(claudeMdPath)
         if (!trashResult[0]?.success) {
+          cleanupFailed = true
           result.warnings.push(getZcfTrashWarning(
             'CLAUDE.md',
             trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError'),
@@ -960,7 +997,7 @@ export class ZcfUninstaller {
           result.removedConfigs.push(i18n.t('uninstall:zcfLanguageDirectiveRemoved'))
         }
       }
-      result.success = true
+      result.success = !cleanupFailed
     }
     catch (error: unknown) {
       result.errors.push(i18n.t('uninstall:zcfClaudeMdRemovalFailed', { error: getErrorMessage(error) }))
@@ -977,6 +1014,7 @@ export class ZcfUninstaller {
     const outputStylesDir = join(homedir(), '.claude', 'output-styles')
 
     try {
+      let cleanupFailed = false
       for (const styleName of ZCF_OUTPUT_STYLE_NAMES) {
         const stylePath = join(outputStylesDir, `${styleName}.md`)
         if (!(await pathExists(stylePath)))
@@ -988,6 +1026,7 @@ export class ZcfUninstaller {
 
         const trashResult = await moveToTrash(stylePath)
         if (!trashResult[0]?.success) {
+          cleanupFailed = true
           result.warnings.push(getZcfTrashWarning(
             `output-styles/${styleName}.md`,
             trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError'),
@@ -997,7 +1036,7 @@ export class ZcfUninstaller {
           result.removed.push(`output-styles/${styleName}.md`)
         }
       }
-      result.success = true
+      result.success = !cleanupFailed
     }
     catch (error: unknown) {
       result.errors.push(i18n.t('uninstall:zcfOutputStylesRemovalFailed', { error: getErrorMessage(error) }))
@@ -1030,6 +1069,7 @@ export class ZcfUninstaller {
     }
 
     try {
+      let cleanupFailed = false
       for (const filePath of candidateFiles) {
         if (!(await pathExists(filePath)))
           continue
@@ -1043,8 +1083,9 @@ export class ZcfUninstaller {
           continue
 
         const trashResult = await moveToTrash(filePath)
-        const displayPath = filePath.replace(claudeDir, '~/.claude')
+        const displayPath = formatHomePath(filePath, homedir())
         if (!trashResult[0]?.success) {
+          cleanupFailed = true
           result.warnings.push(getZcfTrashWarning(
             displayPath,
             trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError'),
@@ -1054,7 +1095,7 @@ export class ZcfUninstaller {
 
         result.removed.push(displayPath)
       }
-      result.success = true
+      result.success = !cleanupFailed
     }
     catch (error: unknown) {
       result.errors.push(i18n.t('uninstall:zcfWorkflowRemovalFailed', { error: getErrorMessage(error) }))
@@ -1069,11 +1110,12 @@ export class ZcfUninstaller {
   async removeZcfGlobalSkills(): Promise<UninstallResult> {
     const result = createEmptyUninstallResult()
     const skillRoots = [
-      join(homedir(), '.agents', 'skills'),
       join(homedir(), '.claude', 'skills'),
+      join(homedir(), '.agents', 'skills'),
     ]
 
     try {
+      let cleanupFailed = false
       for (const skillRoot of skillRoots) {
         for (const skillName of getAllWorkflowSkillNames()) {
           const skillPath = join(skillRoot, skillName)
@@ -1089,8 +1131,9 @@ export class ZcfUninstaller {
             continue
 
           const trashResult = await moveToTrash(skillPath)
-          const displayPath = skillPath.replace(homedir(), '~')
+          const displayPath = formatHomePath(skillPath, homedir())
           if (!trashResult[0]?.success) {
+            cleanupFailed = true
             result.warnings.push(getZcfTrashWarning(
               displayPath,
               trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError'),
@@ -1100,7 +1143,7 @@ export class ZcfUninstaller {
           result.removed.push(`${displayPath}/`)
         }
       }
-      result.success = true
+      result.success = !cleanupFailed
     }
     catch (error: unknown) {
       result.errors.push(i18n.t('uninstall:zcfSkillsRemovalFailed', { error: getErrorMessage(error) }))
@@ -1116,6 +1159,7 @@ export class ZcfUninstaller {
     const result = createEmptyUninstallResult()
 
     try {
+      let cleanupFailed = false
       const legacyPaths = Array.isArray(LEGACY_ZCF_CONFIG_FILES) ? LEGACY_ZCF_CONFIG_FILES : []
       for (const legacyPath of legacyPaths) {
         if (!(await pathExists(legacyPath)))
@@ -1123,16 +1167,17 @@ export class ZcfUninstaller {
 
         const trashResult = await moveToTrash(legacyPath)
         if (!trashResult[0]?.success) {
+          cleanupFailed = true
           result.warnings.push(getZcfTrashWarning(
-            legacyPath.replace(homedir(), '~'),
+            formatHomePath(legacyPath, homedir()),
             trashResult[0]?.error || i18n.t('uninstall:zcfUnknownTrashError'),
           ))
         }
         else {
-          result.removed.push(legacyPath.replace(homedir(), '~'))
+          result.removed.push(formatHomePath(legacyPath, homedir()))
         }
       }
-      result.success = true
+      result.success = !cleanupFailed
     }
     catch (error: unknown) {
       result.errors.push(i18n.t('uninstall:zcfLegacyConfigRemovalFailed', { error: getErrorMessage(error) }))

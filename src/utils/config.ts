@@ -414,9 +414,26 @@ export function switchToOfficialLogin(): boolean {
     writeJsonConfig(SETTINGS_FILE, settings)
 
     // 2. Clean ~/.claude/config.json - remove primaryApiKey
-    const vscConfig = readJsonConfig<{ primaryApiKey?: string }>(CLAUDE_VSC_CONFIG_FILE)
+    const vscConfig = readJsonConfig<{
+      primaryApiKey?: string
+      zcfManagedEnvHashes?: Record<string, string>
+      zcfManagedSettingsFields?: string[]
+    }>(CLAUDE_VSC_CONFIG_FILE)
     if (vscConfig) {
+      if (vscConfig.primaryApiKey === 'zcf') {
+        const managedSettingsFields = new Set(vscConfig.zcfManagedSettingsFields || [])
+        if (settings.includeCoAuthoredBy === false)
+          managedSettingsFields.add('includeCoAuthoredBy')
+
+        const hooks = settings.hooks
+        if (hooks && typeof hooks === 'object' && !Array.isArray(hooks) && Object.keys(hooks).length === 0)
+          managedSettingsFields.add('hooks')
+
+        if (managedSettingsFields.size > 0)
+          vscConfig.zcfManagedSettingsFields = [...managedSettingsFields]
+      }
       delete vscConfig.primaryApiKey
+      delete vscConfig.zcfManagedEnvHashes
       writeJsonConfig(CLAUDE_VSC_CONFIG_FILE, vscConfig)
     }
 

@@ -786,6 +786,19 @@ describe('config utilities', () => {
       )
     })
 
+    it('should preserve ownership metadata for template settings after official login', () => {
+      vi.mocked(jsonConfig.readJsonConfig)
+        .mockReturnValueOnce({ includeCoAuthoredBy: false, hooks: {} })
+        .mockReturnValueOnce({ primaryApiKey: 'zcf', zcfManagedEnvHashes: { ANTHROPIC_API_KEY: 'hash' } })
+        .mockReturnValueOnce({})
+
+      switchToOfficialLogin()
+
+      expect(jsonConfig.writeJsonConfig).toHaveBeenCalledWith(CLAUDE_VSC_CONFIG_FILE, {
+        zcfManagedSettingsFields: ['includeCoAuthoredBy', 'hooks'],
+      })
+    })
+
     it('should keep hasCompletedOnboarding flag in ~/.claude.json', () => {
       // Setup mock for readMcpConfig and writeMcpConfig
       vi.mocked(claudeConfig.readMcpConfig).mockReturnValue({

@@ -11,6 +11,7 @@
 
 import type { CodexMcpService, CodexProvider } from './codex'
 import { CODEX_CONFIG_FILE, CODEX_DIR } from '../../constants'
+import { hashConfigValue } from '../config-ownership'
 import { ensureDir, exists, readFile, writeFile } from '../fs-operations'
 import { normalizeTomlPath } from '../platform'
 import { editToml, parseToml } from '../toml-edit'
@@ -122,6 +123,42 @@ export function updateCodexApiFields(fields: {
 }
 
 const ZCF_PROVIDER_MARKER_PREFIX = '# ZCF managed provider:'
+const ZCF_MCP_MARKER_PREFIX = '# ZCF managed MCP:'
+
+function getMcpSectionBounds(content: string, serviceId: string): { start: number, end: number } | null {
+  const lines = content.split('\n')
+  const headerPattern = new RegExp(`^\\[mcp_servers\\.${escapeRegex(serviceId)}\\]\\s*$`, 'i')
+  const start = lines.findIndex(line => headerPattern.test(line.trim()))
+  if (start < 0)
+    return null
+
+  const nextSection = lines.findIndex((line, index) => index > start && /^\s*\[/.test(line))
+  return { start, end: nextSection >= 0 ? nextSection : lines.length }
+}
+
+function getMcpOwnershipMarker(serviceId: string, service: CodexMcpService): string {
+  const apiKey = serviceId.toLowerCase() === 'exa' ? service.env?.EXA_API_KEY : undefined
+  return typeof apiKey === 'string'
+    ? `${ZCF_MCP_MARKER_PREFIX} ${serviceId} ${hashConfigValue(apiKey)}`
+    : `${ZCF_MCP_MARKER_PREFIX} ${serviceId}`
+}
+
+function ensureZcfMcpMarker(content: string, serviceId: string, service: CodexMcpService): string {
+  const bounds = getMcpSectionBounds(content, serviceId)
+  if (!bounds)
+    return content
+
+  const lines = content.split('\n')
+  const markerPattern = new RegExp(
+    `^${escapeRegex(ZCF_MCP_MARKER_PREFIX)}\\s*${escapeRegex(serviceId)}(?:\\s+[a-f0-9]{64})?\\s*$`,
+    'i',
+  )
+  if (lines.slice(bounds.start, bounds.end).some(line => markerPattern.test(line.trim())))
+    return content
+
+  lines.splice(bounds.start + 1, 0, getMcpOwnershipMarker(serviceId, service))
+  return lines.join('\n')
+}
 
 function getProviderSectionBounds(content: string, providerId: string): { start: number, end: number } | null {
   const lines = content.split('\n')
@@ -267,6 +304,7 @@ export function upsertCodexMcpService(serviceId: string, service: CodexMcpServic
     }
   }
 
+  content = ensureZcfMcpMarker(content, serviceId, service)
   writeFile(CODEX_CONFIG_FILE, content)
 }
 

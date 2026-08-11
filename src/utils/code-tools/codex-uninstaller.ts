@@ -14,12 +14,14 @@ import {
   ZCF_CONFIG_FILE,
 } from '../../constants'
 import { i18n } from '../../i18n'
+import { hashConfigValue } from '../config-ownership'
 import { readJsonConfig, writeJsonConfig } from '../json-config'
 import { parseToml } from '../toml-edit'
 import { moveToTrash } from '../trash'
 import {
   asRecord,
   escapeRegExp,
+  formatHomePath,
   getErrorMessage,
   isZcfOutputStyleContent,
   isZcfSkillContent,
@@ -52,11 +54,6 @@ const ZCF_MCP_SERVER_IDS = new Set([
   'playwright',
   'exa',
   'serena',
-])
-
-const ZCF_PROVIDER_IDS = new Set([
-  'official-auth-token',
-  'custom-api-key',
 ])
 
 const ZCF_SKILL_NAMES = [
@@ -94,10 +91,20 @@ const ZCF_LEGACY_PROMPT_FILES = [
 const ZCF_PROVIDER_HEADER = /^#\s*---\s*model provider added by ZCF\s*---\s*$/i
 const ZCF_MCP_HEADER = /^#\s*---\s*MCP servers added by ZCF\s*---\s*$/i
 const ZCF_PROVIDER_MARKER_PREFIX = '# ZCF managed provider:'
+const ZCF_MCP_MARKER_PREFIX = '# ZCF managed MCP:'
 
 function isZcfProviderMarker(line: string, providerId: string): boolean {
   const pattern = `^${escapeRegExp(ZCF_PROVIDER_MARKER_PREFIX)}\\s*${escapeRegExp(providerId)}\\s*$`
   return new RegExp(pattern, 'i').test(line.trim())
+}
+
+function getZcfMcpMarkerHash(lines: string[], serverId: string): string | null {
+  const pattern = new RegExp(
+    `^${escapeRegExp(ZCF_MCP_MARKER_PREFIX)}\\s*${escapeRegExp(serverId)}(?:\\s+([a-f0-9]{64}))?\\s*$`,
+    'i',
+  )
+  const marker = lines.map(line => line.trim()).map(line => pattern.exec(line)).find(Boolean)
+  return marker?.[1] || null
 }
 
 function createEmptyCodexUninstallResult(): CodexUninstallResult {
@@ -173,7 +180,9 @@ function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
   try {
     const parsed = parseToml<Record<string, unknown>>(`[${sectionName}]\n${body.join('\n')}`)
     const mcpServers = asRecord(parsed.mcp_servers)
-    const parsedCandidate = mcpServers ? asRecord(mcpServers[serverId]) : null
+    const parsedCandidate = mcpServers
+      ? asRecord(Object.entries(mcpServers).find(([id]) => id.toLowerCase() === serverId)?.[1])
+      : null
     if (!parsedCandidate)
       return false
     candidate = parsedCandidate
@@ -189,8 +198,20 @@ function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
     return false
 
   if (service.config.url) {
-    return candidate.url === service.config.url
+    const matchesUrl = candidate.url === service.config.url
       && Object.keys(candidate).every(key => key === 'url' || key === 'startup_timeout_sec')
+    if (matchesUrl)
+      return serverId !== 'exa' || getZcfMcpMarkerHash(body, serverId) !== null
+
+    if (serverId === 'mcp-deepwiki') {
+      const candidateArgs = Array.isArray(candidate.args) ? candidate.args : []
+      const candidateEnv = asRecord(candidate.env) || {}
+      return candidate.command === serverId
+        && candidateArgs.length === 0
+        && Object.keys(candidateEnv).length === 0
+        && candidate.url === undefined
+    }
+    return false
   }
 
   if (typeof service.config.command !== 'string' || typeof candidate.command !== 'string')
@@ -224,8 +245,10 @@ function isKnownZcfMcpSection(sectionName: string, body: string[]): boolean {
     return false
 
   return Object.entries(expectedEnv).every(([key, value]) => {
-    if (serverId === 'exa' && key === 'EXA_API_KEY')
+    if (serverId === 'exa' && key === 'EXA_API_KEY') {
       return typeof candidateEnv[key] === 'string'
+        && getZcfMcpMarkerHash(body, serverId) === hashConfigValue(candidateEnv[key])
+    }
     return candidateEnv[key] === value
   })
 }
@@ -246,19 +269,13 @@ function isZcfLegacyPrompt(fileName: string, content: string): boolean {
 
 /**
  * Remove ZCF-managed Codex TOML sections while preserving user sections.
- * Older files may not have the ZCF marker comments. In that case only the
- * fixed provider IDs and MCP sections whose contents match ZCF's templates
- * are considered owned; arbitrary user sections remain untouched.
+ * Provider sections require an explicit ZCF marker. Legacy MCP sections are
+ * recognized by their exact templates; Exa additionally requires its
+ * ownership fingerprint so a user-owned API key is never removed.
  */
 function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
   const lines = content.split('\n')
   const sections = getSectionBodies(lines)
-  const knownProviderIds = new Set(
-    [...sections.keys()]
-      .filter(section => section.startsWith('model_providers.'))
-      .map(section => section.slice('model_providers.'.length).toLowerCase())
-      .filter(providerId => ZCF_PROVIDER_IDS.has(providerId)),
-  )
   const markedProviderIds = new Set(
     [...sections.entries()]
       .filter(([section, body]) => {
@@ -269,8 +286,7 @@ function cleanZcfCodexConfig(content: string): ZcfCodexConfigCleanup {
       })
       .map(([section]) => section.slice('model_providers.'.length).toLowerCase()),
   )
-  for (const providerId of markedProviderIds)
-    knownProviderIds.add(providerId)
+  const knownProviderIds = markedProviderIds
   const topLevelModelProviderId = getTopLevelModelProviderId(lines)
   const topLevelProviderIsOwned = topLevelModelProviderId !== null
     && knownProviderIds.has(topLevelModelProviderId)
@@ -402,8 +418,10 @@ export class CodexUninstaller {
         if (!trashResult[0]?.success) {
           result.warnings.push(trashResult[0]?.error || 'Failed to move to trash')
         }
-        result.removed.push('config.toml')
-        result.success = true
+        else {
+          result.removed.push('config.toml')
+          result.success = true
+        }
       }
       else {
         result.warnings.push(i18n.t('codex:configNotFound'))
@@ -435,8 +453,10 @@ export class CodexUninstaller {
         if (!trashResult[0]?.success) {
           result.warnings.push(trashResult[0]?.error || 'Failed to move to trash')
         }
-        result.removed.push('auth.json')
-        result.success = true
+        else {
+          result.removed.push('auth.json')
+          result.success = true
+        }
       }
       else {
         result.warnings.push(i18n.t('codex:authNotFound'))
@@ -467,8 +487,8 @@ export class CodexUninstaller {
         }
         else {
           result.removed.push('AGENTS.md')
+          result.success = true
         }
-        result.success = true
       }
       else {
         result.warnings.push(i18n.t('codex:systemPromptNotFound'))
@@ -518,7 +538,7 @@ export class CodexUninstaller {
             result.removedConfigs.push(i18n.t('codex:zcfLanguageDirectiveRemoved'))
           }
         }
-        result.success = true
+        result.success = !ownsWholeFile || result.warnings.length === 0
       }
       else {
         result.warnings.push(i18n.t('codex:systemPromptNotFound'))
@@ -549,8 +569,8 @@ export class CodexUninstaller {
         }
         else {
           result.removed.push('prompts/')
+          result.success = true
         }
-        result.success = true
       }
       else {
         result.warnings.push(i18n.t('codex:workflowNotFound'))
@@ -572,6 +592,7 @@ export class CodexUninstaller {
 
     try {
       if (await pathExists(CODEX_PROMPTS_DIR)) {
+        let cleanupFailed = false
         for (const fileName of ZCF_LEGACY_PROMPT_FILES) {
           const promptPath = join(CODEX_PROMPTS_DIR, fileName)
           if (!(await pathExists(promptPath)))
@@ -583,6 +604,7 @@ export class CodexUninstaller {
 
           const trashResult = await moveToTrash(promptPath)
           if (!trashResult[0]?.success) {
+            cleanupFailed = true
             result.warnings.push(i18n.t('codex:zcfResourceTrashFailed', {
               resource: `prompts/${fileName}`,
               error: trashResult[0]?.error || i18n.t('codex:zcfUnknownTrashError'),
@@ -592,7 +614,7 @@ export class CodexUninstaller {
             result.removed.push(`prompts/${fileName}`)
           }
         }
-        result.success = true
+        result.success = !cleanupFailed
       }
       else {
         result.warnings.push(i18n.t('codex:workflowNotFound'))
@@ -734,8 +756,10 @@ export class CodexUninstaller {
         if (!trashResult[0]?.success) {
           result.warnings.push(trashResult[0]?.error || 'Failed to move backup directory to trash')
         }
-        result.removed.push('backup/')
-        result.success = true
+        else {
+          result.removed.push('backup/')
+          result.success = true
+        }
       }
       else {
         result.warnings.push(i18n.t('codex:backupNotFound'))
@@ -885,6 +909,7 @@ export class CodexUninstaller {
     const globalSkillsDir = join(homedir(), '.agents', 'skills')
 
     try {
+      let cleanupFailed = false
       for (const skillName of ZCF_SKILL_NAMES) {
         const skillPath = join(globalSkillsDir, skillName)
         if (!(await pathExists(skillPath)))
@@ -899,6 +924,7 @@ export class CodexUninstaller {
 
         const trashResult = await moveToTrash(skillPath)
         if (!trashResult[0]?.success) {
+          cleanupFailed = true
           result.warnings.push(i18n.t('codex:zcfResourceTrashFailed', {
             resource: `~/.agents/skills/${skillName}/`,
             error: trashResult[0]?.error || i18n.t('codex:zcfUnknownTrashError'),
@@ -908,7 +934,7 @@ export class CodexUninstaller {
           result.removed.push(`~/.agents/skills/${skillName}/`)
         }
       }
-      result.success = true
+      result.success = !cleanupFailed
     }
     catch (error: unknown) {
       result.errors.push(i18n.t('codex:zcfSkillsRemovalFailed', { error: getErrorMessage(error) }))
@@ -931,16 +957,18 @@ export class CodexUninstaller {
 
         const trashResult = await moveToTrash(configPath)
         if (!trashResult[0]?.success) {
+          result.success = false
           result.warnings.push(i18n.t('codex:zcfResourceTrashFailed', {
-            resource: configPath.replace(homedir(), '~'),
+            resource: formatHomePath(configPath, homedir()),
             error: trashResult[0]?.error || i18n.t('codex:zcfUnknownTrashError'),
           }))
         }
         else {
-          result.removed.push(configPath.replace(homedir(), '~'))
+          result.removed.push(formatHomePath(configPath, homedir()))
         }
       }
-      result.success = true
+      if (!result.warnings.length)
+        result.success = true
     }
     catch (error: unknown) {
       result.errors.push(i18n.t('codex:zcfGlobalConfigRemovalFailed', { error: getErrorMessage(error) }))
@@ -987,9 +1015,13 @@ export class CodexUninstaller {
       if (await pathExists(CODEX_DIR)) {
         const trashResult = await moveToTrash(CODEX_DIR)
         if (!trashResult[0]?.success) {
+          result.success = false
           result.warnings.push(`Failed to move ~/.codex/ to trash: ${trashResult[0]?.error || 'Unknown error'}`)
         }
-        result.removed.push('~/.codex/')
+        else {
+          result.removed.push('~/.codex/')
+          result.success = true
+        }
       }
 
       // Use existing uninstallCliPackage method to avoid code duplication

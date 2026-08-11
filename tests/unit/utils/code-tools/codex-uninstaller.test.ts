@@ -104,8 +104,9 @@ describe('codexUninstaller', () => {
 
       const result = await uninstaller.removeConfig()
 
-      expect(result.success).toBe(true)
+      expect(result.success).toBe(false)
       expect(result.warnings).toContain('Permission denied')
+      expect(result.removed).not.toContain('config.toml')
     })
   })
 
@@ -236,7 +237,7 @@ describe('codexUninstaller', () => {
 
       const result = await uninstaller.completeUninstall()
 
-      expect(result.success).toBe(true)
+      expect(result.success).toBe(false)
       expect(result.warnings).toContain('Failed to move ~/.codex/ to trash: Permission denied')
       expect(result.removed).toContain('@openai/codex')
     })
@@ -532,9 +533,9 @@ key = "value"
 
       const result = await uninstaller.removeBackups()
 
-      expect(result.success).toBe(true)
+      expect(result.success).toBe(false)
       expect(result.warnings).toContain('Access denied')
-      expect(result.removed).toContain('backup/')
+      expect(result.removed).not.toContain('backup/')
     })
 
     it('should handle backup removal exceptions', async () => {

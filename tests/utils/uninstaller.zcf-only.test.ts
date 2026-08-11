@@ -191,6 +191,81 @@ ZCF style content.
       expect(mockWriteJsonConfig).not.toHaveBeenCalled()
     })
 
+    it('preserves an unmarked Exa MCP server even when its shape matches ZCF', async () => {
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadJsonConfig.mockReturnValue({
+        mcpServers: {
+          exa: {
+            type: 'stdio',
+            command: 'npx',
+            args: ['-y', 'exa-mcp-server@latest'],
+            env: { EXA_API_KEY: 'user-owned-key' },
+          },
+        },
+      })
+
+      const result = await new ZcfUninstaller().removeZcfClaudeConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteJsonConfig).not.toHaveBeenCalled()
+    })
+
+    it('removes an Exa MCP server only with its ownership fingerprint', async () => {
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadJsonConfig.mockReturnValue({
+        mcpServers: {
+          exa: {
+            type: 'stdio',
+            command: 'npx',
+            args: ['-y', 'exa-mcp-server@latest'],
+            env: { EXA_API_KEY: 'zcf-owned-key' },
+          },
+        },
+        zcfManagedMcpServers: { exa: hashConfigValue('zcf-owned-key') },
+      })
+
+      const result = await new ZcfUninstaller().removeZcfClaudeConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.claude.json', {})
+    })
+
+    it('removes ZCF template fields after official login preserves their ownership marker', async () => {
+      mockPathExists.mockResolvedValue(true as any)
+      mockReadJsonConfig.mockImplementation((filePath: string) => {
+        if (filePath.endsWith('/config.json'))
+          return { zcfManagedSettingsFields: ['includeCoAuthoredBy', 'hooks'] }
+        return { includeCoAuthoredBy: false, hooks: {}, customSetting: 'keep' }
+      })
+
+      const result = await new ZcfUninstaller().removeZcfSettings()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteJsonConfig).toHaveBeenCalledWith('/home/user/.claude/settings.json', {
+        customSetting: 'keep',
+      })
+    })
+
+    it('removes the symlink before its canonical global skill directory', async () => {
+      mockPathExists.mockImplementation(async (filePath: string) => {
+        return filePath.endsWith('/init-project') || filePath.endsWith('/init-project/SKILL.md')
+      })
+      mockReadFileSync.mockReturnValue(`---
+name: init-project
+description: ZCF skill
+disable-model-invocation: true
+---
+`)
+
+      const result = await new ZcfUninstaller().removeZcfGlobalSkills()
+
+      expect(result.success).toBe(true)
+      expect(mockMoveToTrash.mock.calls.slice(0, 2)).toEqual([
+        ['/home/user/.claude/skills/init-project'],
+        ['/home/user/.agents/skills/init-project'],
+      ])
+    })
+
     it('preserves API environment values changed after ZCF setup', async () => {
       mockPathExists.mockResolvedValue(true as any)
       mockReadJsonConfig.mockImplementation((filePath: string) => {
@@ -379,6 +454,92 @@ args = ["--from", "git+https://github.com/oraios/serena", "serena", "start-mcp-s
         '/home/user/.codex/config.toml',
         expect.not.stringContaining('[mcp_servers.serena]'),
       )
+    })
+
+    it('recognizes the canonical DeepWiki command form while cleaning ZCF MCP config', async () => {
+      const configContent = `[mcp_servers.mcp-deepwiki]
+command = "mcp-deepwiki"
+startup_timeout_sec = 30
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml'))
+      mockReadFileSync.mockReturnValue(configContent)
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.not.stringContaining('[mcp_servers.mcp-deepwiki]'),
+      )
+    })
+
+    it('recognizes case-sensitive MCP IDs such as Playwright', async () => {
+      const configContent = `[mcp_servers.Playwright]
+command = "npx"
+args = ["-y", "@playwright/mcp@latest"]
+env = {}
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml'))
+      mockReadFileSync.mockReturnValue(configContent)
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.not.stringContaining('[mcp_servers.Playwright]'),
+      )
+    })
+
+    it('preserves an unmarked Exa MCP section even when its shape matches ZCF', async () => {
+      const configContent = `[mcp_servers.exa]
+command = "npx"
+args = ["-y", "exa-mcp-server@latest"]
+env = {EXA_API_KEY = "user-owned-key"}
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml'))
+      mockReadFileSync.mockReturnValue(configContent)
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).not.toHaveBeenCalled()
+    })
+
+    it('removes an Exa MCP section only with its ownership fingerprint', async () => {
+      const configContent = `# --- MCP servers added by ZCF ---
+[mcp_servers.exa]
+# ZCF managed MCP: exa ${hashConfigValue('zcf-owned-key')}
+command = "npx"
+args = ["-y", "exa-mcp-server@latest"]
+env = {EXA_API_KEY = "zcf-owned-key"}
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml'))
+      mockReadFileSync.mockReturnValue(configContent)
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).toHaveBeenCalledWith(
+        '/home/user/.codex/config.toml',
+        expect.not.stringContaining('[mcp_servers.exa]'),
+      )
+    })
+
+    it('preserves an unmarked provider with ZCF legacy fixed id', async () => {
+      const configContent = `model_provider = "official-auth-token"
+
+[model_providers.official-auth-token]
+name = "Personal Provider"
+temp_env_key = "PERSONAL_API_KEY"
+`
+      mockPathExists.mockImplementation(async (filePath: string) => filePath.endsWith('/config.toml'))
+      mockReadFileSync.mockReturnValue(configContent)
+
+      const result = await new CodexUninstaller().removeZcfManagedConfig()
+
+      expect(result.success).toBe(true)
+      expect(mockWriteFileSync).not.toHaveBeenCalled()
     })
 
     it('preserves a same-name custom MCP service after the ZCF marker', async () => {

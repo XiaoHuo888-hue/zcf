@@ -8,6 +8,19 @@ export function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+export function formatHomePath(filePath: string, homeDirectory: string): string {
+  const normalizedPath = filePath.replace(/\\/g, '/')
+  const normalizedHome = homeDirectory.replace(/\\/g, '/').replace(/\/+$/, '')
+
+  if (normalizedPath === normalizedHome)
+    return '~'
+
+  const homePrefix = `${normalizedHome}/`
+  return normalizedPath.startsWith(homePrefix)
+    ? `~${normalizedPath.slice(normalizedHome.length)}`
+    : normalizedPath
+}
+
 export function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
