@@ -116,6 +116,8 @@ npx zcf uninstall --mode custom --items backups
 
 ZCF が管理する設定だけを削除し、コードツール CLI、無関係なユーザー設定、バックアップを保持します。Claude Code と Codex の両方に対応しています：
 
+所有権マーカーと設定値のフィンガープリントで ZCF リソースと同名のユーザーリソースを区別し、未マークまたはユーザーが変更したリソースは削除しません。
+
 ```bash
 # 設定済みのコードツールを使用
 npx zcf uninstall --mode zcf

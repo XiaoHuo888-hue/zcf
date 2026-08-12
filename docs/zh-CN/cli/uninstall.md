@@ -129,6 +129,8 @@ npx zcf uninstall --mode custom --items backups
 
 该模式会删除 ZCF 管理的文件和字段，包括生成的工作流/提示词、输出风格、ZCF API/MCP 条目和 ZCF 偏好设置文件；保留无关配置、CLI 包和备份目录。共享的 Claude Code 与 Codex 配置中的用户条目会被保留。
 
+系统通过 ownership 标记和配置值指纹区分 ZCF 资源与同名用户资源；未标记或已被用户修改的资源不会被删除。
+
 ## 常用参数
 
 | 参数 | 说明 | 可选值 | 默认值 |

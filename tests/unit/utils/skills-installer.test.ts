@@ -82,6 +82,31 @@ describe('skills-installer utilities', () => {
       expect(writeFileSync).not.toHaveBeenCalled()
     })
 
+    it('does not claim a user skill when the second global root is newly linked', async () => {
+      let installed = false
+      const userSkill = '---\nname: workflow\n---\nUser workflow\n'
+      vi.mocked(exec).mockImplementation((() => {
+        installed = true
+        return { exitCode: 0 } as never
+      }) as never)
+      vi.mocked(existsSync).mockImplementation((filePath) => {
+        const path = String(filePath)
+        if (path.includes('/.agents/skills/workflow/SKILL.md'))
+          return true
+        return path.startsWith('/pkg/templates/skills') || installed
+      })
+      vi.mocked(readFileSync).mockReturnValue(userSkill)
+
+      await installSkills({
+        skillsPath: '/pkg/templates/skills/en',
+        skillNames: ['workflow'],
+        agent: 'claude-code',
+        global: true,
+      })
+
+      expect(writeFileSync).not.toHaveBeenCalled()
+    })
+
     it('should call skills CLI without --copy for claude-code', async () => {
       await installSkills({
         skillsPath: '/pkg/templates/skills/zh-CN',

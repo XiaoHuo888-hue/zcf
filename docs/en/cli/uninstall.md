@@ -129,6 +129,8 @@ npx zcf uninstall --mode custom --items backups
 
 The ZCF-only mode removes ZCF-managed files and fields, including generated workflows/prompts, output styles, ZCF API/MCP entries, and ZCF preference files. It preserves unrelated settings, the CLI package, and backup directories. User-owned entries in shared Claude Code and Codex configuration files are retained.
 
+Ownership markers and value fingerprints distinguish ZCF resources from same-name user resources; unmarked or user-modified resources are left untouched.
+
 ## Common Parameters
 
 | Parameter | Description | Optional Values | Default |

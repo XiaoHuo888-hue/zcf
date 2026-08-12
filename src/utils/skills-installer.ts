@@ -38,16 +38,16 @@ function getGlobalSkillRoots(agent: CodeToolType): string[] {
     : [join(homedir(), '.agents', 'skills')]
 }
 
-function getExistingGlobalSkillFiles(skillNames: string[], agent: CodeToolType): Set<string> {
-  const existingFiles = new Set<string>()
+function getExistingGlobalSkillNames(skillNames: string[], agent: CodeToolType): Set<string> {
+  const existingSkills = new Set<string>()
   for (const root of getGlobalSkillRoots(agent)) {
     for (const skillName of skillNames) {
       const skillFile = join(root, skillName, 'SKILL.md')
       if (existsSync(skillFile))
-        existingFiles.add(skillFile)
+        existingSkills.add(skillName)
     }
   }
-  return existingFiles
+  return existingSkills
 }
 
 function normalizeSkillContent(content: string): string {
@@ -58,13 +58,13 @@ function markInstalledGlobalSkills(
   skillsPath: string,
   skillNames: string[],
   agent: CodeToolType,
-  existingFiles: Set<string>,
+  existingSkills: Set<string>,
 ): void {
   for (const root of getGlobalSkillRoots(agent)) {
     for (const skillName of skillNames) {
       const skillFile = join(root, skillName, 'SKILL.md')
       const templateFile = join(skillsPath, skillName, 'SKILL.md')
-      if (existingFiles.has(skillFile) || !existsSync(skillFile) || !existsSync(templateFile))
+      if (existingSkills.has(skillName) || !existsSync(skillFile) || !existsSync(templateFile))
         continue
       try {
         const content = readFileSync(skillFile, 'utf8')
@@ -112,14 +112,14 @@ export async function installSkills(options: SkillsInstallOptions): Promise<Skil
   for (const skill of skillNames)
     args.push('-s', skill)
 
-  const existingGlobalSkillFiles = global
-    ? getExistingGlobalSkillFiles(skillNames, agent)
+  const existingGlobalSkillNames = global
+    ? getExistingGlobalSkillNames(skillNames, agent)
     : new Set<string>()
 
   try {
     await exec('npx', args)
     if (global)
-      markInstalledGlobalSkills(skillsPath, skillNames, agent, existingGlobalSkillFiles)
+      markInstalledGlobalSkills(skillsPath, skillNames, agent, existingGlobalSkillNames)
     result.installedSkills.push(...skillNames)
   }
   catch (error) {
