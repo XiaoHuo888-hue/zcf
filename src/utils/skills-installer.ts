@@ -32,19 +32,44 @@ export interface SkillsInstallResult {
   errors: string[]
 }
 
-function markInstalledGlobalSkills(skillNames: string[], agent: CodeToolType): void {
-  const roots = agent === 'claude-code'
+function getGlobalSkillRoots(agent: CodeToolType): string[] {
+  return agent === 'claude-code'
     ? [join(homedir(), '.agents', 'skills'), join(homedir(), '.claude', 'skills')]
     : [join(homedir(), '.agents', 'skills')]
+}
 
-  for (const root of roots) {
+function getExistingGlobalSkillFiles(skillNames: string[], agent: CodeToolType): Set<string> {
+  const existingFiles = new Set<string>()
+  for (const root of getGlobalSkillRoots(agent)) {
     for (const skillName of skillNames) {
       const skillFile = join(root, skillName, 'SKILL.md')
-      if (!existsSync(skillFile))
+      if (existsSync(skillFile))
+        existingFiles.add(skillFile)
+    }
+  }
+  return existingFiles
+}
+
+function normalizeSkillContent(content: string): string {
+  return content.replace(/\r\n?/g, '\n').trimEnd()
+}
+
+function markInstalledGlobalSkills(
+  skillsPath: string,
+  skillNames: string[],
+  agent: CodeToolType,
+  existingFiles: Set<string>,
+): void {
+  for (const root of getGlobalSkillRoots(agent)) {
+    for (const skillName of skillNames) {
+      const skillFile = join(root, skillName, 'SKILL.md')
+      const templateFile = join(skillsPath, skillName, 'SKILL.md')
+      if (existingFiles.has(skillFile) || !existsSync(skillFile) || !existsSync(templateFile))
         continue
       try {
         const content = readFileSync(skillFile, 'utf8')
-        if (!isZcfResourceContent(content))
+        const template = readFileSync(templateFile, 'utf8')
+        if (!isZcfResourceContent(content) && normalizeSkillContent(content) === normalizeSkillContent(template))
           writeFileSync(skillFile, markZcfResourceContent(content), 'utf8')
       }
       catch {
@@ -87,10 +112,14 @@ export async function installSkills(options: SkillsInstallOptions): Promise<Skil
   for (const skill of skillNames)
     args.push('-s', skill)
 
+  const existingGlobalSkillFiles = global
+    ? getExistingGlobalSkillFiles(skillNames, agent)
+    : new Set<string>()
+
   try {
     await exec('npx', args)
     if (global)
-      markInstalledGlobalSkills(skillNames, agent)
+      markInstalledGlobalSkills(skillsPath, skillNames, agent, existingGlobalSkillFiles)
     result.installedSkills.push(...skillNames)
   }
   catch (error) {
