@@ -229,22 +229,12 @@ async function executeCompleteUninstall(uninstaller: ZcfUninstaller): Promise<vo
   console.log(ansis.red.bold(i18n.t('uninstall:executingComplete')))
   console.log(ansis.yellow(i18n.t('uninstall:completeWarning')))
 
-  // Final confirmation
-  const confirm = await promptBoolean({
-    message: i18n.t('uninstall:confirmComplete'),
-    defaultValue: false,
-  })
-
-  if (!confirm) {
-    console.log(ansis.yellow(i18n.t('common:cancelled')))
-    return
-  }
-
-  console.log('')
-  console.log(ansis.cyan(i18n.t('uninstall:processingComplete')))
-
-  const result = await uninstaller.completeUninstall()
-  displayUninstallResult('complete', [result])
+  await executeConfirmedUninstall(
+    'uninstall:confirmComplete',
+    'complete',
+    () => console.log(ansis.cyan(i18n.t('uninstall:processingComplete'))),
+    () => uninstaller.completeUninstall(),
+  )
 }
 
 /**
@@ -254,8 +244,22 @@ async function executeZcfOnlyUninstall(uninstaller: ZcfUninstaller): Promise<voi
   console.log('')
   console.log(ansis.yellow.bold(i18n.t('uninstall:executingZcfOnly')))
 
+  await executeConfirmedUninstall(
+    'uninstall:confirmZcfOnly',
+    'zcf',
+    () => console.log(ansis.cyan(i18n.t('uninstall:processingZcfOnly'))),
+    () => uninstaller.uninstallZcfConfig(),
+  )
+}
+
+async function executeConfirmedUninstall(
+  confirmKey: string,
+  mode: 'complete' | 'zcf',
+  onConfirmed: () => void,
+  operation: () => Promise<UninstallResult>,
+): Promise<void> {
   const confirm = await promptBoolean({
-    message: i18n.t('uninstall:confirmZcfOnly'),
+    message: i18n.t(confirmKey),
     defaultValue: false,
   })
 
@@ -265,10 +269,10 @@ async function executeZcfOnlyUninstall(uninstaller: ZcfUninstaller): Promise<voi
   }
 
   console.log('')
-  console.log(ansis.cyan(i18n.t('uninstall:processingZcfOnly')))
+  onConfirmed()
 
-  const result = await uninstaller.uninstallZcfConfig()
-  displayUninstallResult('zcf', [result])
+  const result = await operation()
+  displayUninstallResult(mode, [result])
 }
 
 /**

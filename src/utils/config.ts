@@ -96,6 +96,29 @@ function getDefaultSettings(): ClaudeSettings {
   }
 }
 
+function markTemplateOwnership(
+  templateSettings: ClaudeSettings,
+  existingSettings: ClaudeSettings | null | undefined,
+  mergedSettings: ClaudeSettings,
+): void {
+  markZcfTemplateEnvValues(templateSettings.env, existingSettings?.env)
+
+  for (const field of ['includeCoAuthoredBy', 'hooks'] as const) {
+    if (!Object.prototype.hasOwnProperty.call(existingSettings || {}, field)
+      && Object.prototype.hasOwnProperty.call(mergedSettings, field)) {
+      markZcfSettingsField(field, mergedSettings[field])
+    }
+  }
+
+  const templateAllow = Array.isArray(templateSettings.permissions?.allow)
+    ? templateSettings.permissions.allow
+    : []
+  const existingAllow = Array.isArray(existingSettings?.permissions?.allow)
+    ? existingSettings.permissions.allow
+    : []
+  markZcfPermissionEntries(templateAllow.filter(permission => !existingAllow.includes(permission)))
+}
+
 export function configureApi(apiConfig: ApiConfig | null): ApiConfig | null {
   if (!apiConfig)
     return null
@@ -143,20 +166,7 @@ export function configureApi(apiConfig: ApiConfig | null): ApiConfig | null {
   // The template is merged into the user's settings during API setup. Record
   // only fields and permission entries that were absent beforehand so a later
   // ZCF-only uninstall cannot remove user-owned values.
-  markZcfTemplateEnvValues(templateSettings.env, existingSettings?.env)
-  for (const field of ['includeCoAuthoredBy', 'hooks'] as const) {
-    if (!Object.prototype.hasOwnProperty.call(existingSettings || {}, field)
-      && Object.prototype.hasOwnProperty.call(settings, field)) {
-      markZcfSettingsField(field, settings[field])
-    }
-  }
-  const templateAllow = Array.isArray(templateSettings.permissions?.allow)
-    ? templateSettings.permissions.allow
-    : []
-  const existingAllow = Array.isArray(existingSettings?.permissions?.allow)
-    ? existingSettings.permissions.allow
-    : []
-  markZcfPermissionEntries(templateAllow.filter(permission => !existingAllow.includes(permission)))
+  markTemplateOwnership(templateSettings, existingSettings, settings)
 
   // Set primaryApiKey for third-party API (Claude Code 2.0 requirement)
   if (apiConfig.authType) {
@@ -294,15 +304,7 @@ export function mergeSettingsFile(templatePath: string, targetPath: string): voi
     // If target doesn't exist, just copy template
     if (!exists(targetPath)) {
       writeJsonConfig(targetPath, templateSettings)
-      markZcfTemplateEnvValues(templateSettings.env, undefined)
-      for (const field of ['includeCoAuthoredBy', 'hooks'] as const) {
-        if (Object.prototype.hasOwnProperty.call(templateSettings, field))
-          markZcfSettingsField(field, templateSettings[field])
-      }
-      const templateAllow = Array.isArray(templateSettings.permissions?.allow)
-        ? templateSettings.permissions.allow
-        : []
-      markZcfPermissionEntries(templateAllow)
+      markTemplateOwnership(templateSettings, undefined, templateSettings)
       return
     }
 
@@ -334,21 +336,7 @@ export function mergeSettingsFile(templatePath: string, targetPath: string): voi
 
     // Write merged settings
     writeJsonConfig(targetPath, mergedSettings)
-    markZcfTemplateEnvValues(templateSettings.env, existingSettings.env)
-
-    for (const field of ['includeCoAuthoredBy', 'hooks'] as const) {
-      if (!Object.prototype.hasOwnProperty.call(existingSettings, field)
-        && Object.prototype.hasOwnProperty.call(mergedSettings, field)) {
-        markZcfSettingsField(field, mergedSettings[field])
-      }
-    }
-    const templateAllow = Array.isArray(templateSettings.permissions?.allow)
-      ? templateSettings.permissions.allow
-      : []
-    const existingAllow = Array.isArray(existingSettings.permissions?.allow)
-      ? existingSettings.permissions.allow
-      : []
-    markZcfPermissionEntries(templateAllow.filter(permission => !existingAllow.includes(permission)))
+    markTemplateOwnership(templateSettings, existingSettings, mergedSettings)
   }
   catch (error) {
     console.error('Failed to merge settings', error)

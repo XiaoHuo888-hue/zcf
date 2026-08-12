@@ -1929,9 +1929,12 @@ export async function runCodexUninstall(options: CodexUninstallOptions = {}): Pr
         : 'en'
   const uninstaller = new CodexUninstaller(uninstallLang)
 
-  const executeComplete = async (): Promise<void> => {
+  const executeConfirmed = async (
+    promptKey: string,
+    operation: () => Promise<CodexUninstallResult>,
+  ): Promise<void> => {
     const confirm = await promptBoolean({
-      message: i18n.t('codex:uninstallPrompt'),
+      message: i18n.t(promptKey),
       defaultValue: false,
     })
 
@@ -1940,26 +1943,20 @@ export async function runCodexUninstall(options: CodexUninstallOptions = {}): Pr
       return
     }
 
-    const result = await uninstaller.completeUninstall()
+    const result = await operation()
     displayUninstallResults([result])
     displayUninstallStatus([result])
   }
 
-  const executeZcfOnly = async (): Promise<void> => {
-    const confirm = await promptBoolean({
-      message: i18n.t('codex:zcfOnlyUninstallPrompt'),
-      defaultValue: false,
-    })
+  const executeComplete = (): Promise<void> => executeConfirmed(
+    'codex:uninstallPrompt',
+    () => uninstaller.completeUninstall(),
+  )
 
-    if (!confirm) {
-      handleUninstallCancellation()
-      return
-    }
-
-    const result = await uninstaller.uninstallZcfConfig()
-    displayUninstallResults([result])
-    displayUninstallStatus([result])
-  }
+  const executeZcfOnly = (): Promise<void> => executeConfirmed(
+    'codex:zcfOnlyUninstallPrompt',
+    () => uninstaller.uninstallZcfConfig(),
+  )
 
   const executeCustom = async (items: CodexUninstallItem[]): Promise<void> => {
     if (items.length === 0) {
