@@ -1048,7 +1048,7 @@ export class CodexUninstaller {
       if (cleanup.removedApiConfig && await pathExists(CODEX_AUTH_FILE)) {
         const auth = readJsonConfig<Record<string, unknown>>(CODEX_AUTH_FILE)
         if (!auth || Array.isArray(auth))
-          throw new Error('Unable to read Codex auth configuration')
+          throw new Error(i18n.t('codex:authConfigUnreadable'))
 
         const authKeys = new Set([...cleanup.authKeys, ...cleanup.providerIds])
         const credentialHashes = new Set(cleanup.credentialHashes)

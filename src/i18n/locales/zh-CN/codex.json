@@ -49,6 +49,7 @@
   "uninstallFailed": "❌ Codex 配置删除失败",
   "configNotFound": "配置文件不存在",
   "authNotFound": "认证文件不存在",
+  "authConfigUnreadable": "无法读取 Codex 认证配置",
   "systemPromptNotFound": "系统提示文件不存在",
   "workflowNotFound": "工作流目录不存在",
   "packageNotFound": "Codex CLI 包未安装",

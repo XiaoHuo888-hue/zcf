@@ -676,7 +676,7 @@ describe('claude-config', () => {
       })
     })
 
-    it('should replace stale managed environment fingerprints when rotating credentials', () => {
+    it('should preserve omitted managed environment fingerprints when rotating credentials', () => {
       mockJsonConfig.readJsonConfig.mockReturnValue({
         primaryApiKey: 'zcf',
         zcfManagedEnvHashes: {
@@ -691,6 +691,7 @@ describe('claude-config', () => {
         primaryApiKey: 'zcf',
         zcfManagedEnvHashes: {
           ANTHROPIC_API_KEY: hashConfigValue('new-key'),
+          ANTHROPIC_BASE_URL: hashConfigValue('old-url'),
         },
       })
     })

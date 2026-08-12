@@ -49,6 +49,7 @@
   "uninstallFailed": "❌ Codex configuration removal failed",
   "configNotFound": "Configuration file not found",
   "authNotFound": "Authentication file not found",
+  "authConfigUnreadable": "Unable to read Codex auth configuration",
   "systemPromptNotFound": "System prompt file not found",
   "workflowNotFound": "Workflow directory not found",
   "packageNotFound": "Codex CLI package not installed",

@@ -273,7 +273,10 @@ export function setPrimaryApiKey(managedEnv?: Record<string, unknown>): void {
     // Set primaryApiKey to "zcf" for third-party API identification
     config.primaryApiKey = 'zcf'
     if (managedEnv) {
-      const managedEnvHashes = createConfigValueHashes(managedEnv)
+      const managedEnvHashes = {
+        ...(config.zcfManagedEnvHashes || {}),
+        ...createConfigValueHashes(managedEnv),
+      }
       if (Object.keys(managedEnvHashes).length > 0)
         config.zcfManagedEnvHashes = managedEnvHashes
       else
